@@ -62,14 +62,14 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("io.github.kyant0:backdrop:1.0.6")
-    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.1")
-    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.1")
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.2")
+    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.2")
 
-    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
-    implementation("androidx.navigation:navigation-compose:2.8.5")
+    implementation("androidx.navigation:navigation-compose:2.9.8")
 
     // DataStore for local storage
     implementation("androidx.datastore:datastore-preferences:1.1.1")
