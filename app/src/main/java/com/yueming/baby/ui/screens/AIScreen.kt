@@ -20,10 +20,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,6 +37,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -98,6 +102,7 @@ import com.yueming.baby.ui.motion.MotionAnimatedContent
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 private fun formatTime(timestamp: Long): String {
     return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestamp))
@@ -141,7 +146,7 @@ fun AIScreen() {
         if (trimmed.isNotEmpty() && !isLoading) {
             DataManager.addMessage(
                 ChatMessage(
-                    id = "msg-${System.currentTimeMillis()}",
+                    id = "msg-${UUID.randomUUID()}",
                     role = "user",
                     content = trimmed,
                     timestamp = System.currentTimeMillis()
@@ -177,7 +182,6 @@ fun AIScreen() {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = statusBarClearance)
-                .padding(bottom = bottomBarClearance)
         ) {
             CompactAssistantHeader(
                 messageCount = messages.count { it.role in setOf("user", "assistant") },
@@ -185,37 +189,39 @@ fun AIScreen() {
             )
 
             Box(modifier = Modifier.weight(1f)) {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp),
-                    state = listState,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(top = 14.dp, bottom = 30.dp)
-                ) {
-                    if (messages.isEmpty()) {
-                        item(key = "welcome") {
-                            WelcomeContent(
-                                babyInfo = babyInfo,
-                                ageMonths = ageMonths,
-                                babyContextSummary = babyContextSummary,
-                                onSendSuggestion = sendMessage
+                SelectionContainer {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp),
+                        state = listState,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(top = 14.dp, bottom = 30.dp)
+                    ) {
+                        if (messages.isEmpty()) {
+                            item(key = "welcome") {
+                                WelcomeContent(
+                                    babyInfo = babyInfo,
+                                    ageMonths = ageMonths,
+                                    babyContextSummary = babyContextSummary,
+                                    onSendSuggestion = sendMessage
+                                )
+                            }
+                        }
+
+                        items(messages, key = { it.id }) { msg ->
+                            ChatBubble(
+                                msg = msg,
+                                isUser = msg.role == "user",
+                                isLoading = isLoading && msg == messages.lastOrNull(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
                             )
                         }
-                    }
 
-                    items(messages, key = { it.id }) { msg ->
-                        ChatBubble(
-                            msg = msg,
-                            isUser = msg.role == "user",
-                            isLoading = isLoading && msg == messages.lastOrNull(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                        )
-                    }
-
-                    item(key = "bottom-anchor") {
-                        Spacer(Modifier.height(1.dp))
+                        item(key = "bottom-anchor") {
+                            Spacer(Modifier.height(1.dp))
+                        }
                     }
                 }
             }
@@ -227,6 +233,11 @@ fun AIScreen() {
                 onSend = {
                     sendMessage(input)
                     input = ""
+                },
+                modifier = if (WindowInsets.isImeVisible) {
+                    Modifier.imePadding()
+                } else {
+                    Modifier.padding(bottom = bottomBarClearance)
                 }
             )
         }
@@ -610,10 +621,11 @@ private fun InputRow(
     value: String,
     onValueChange: (String) -> Unit,
     enabled: Boolean,
-    onSend: () -> Unit
+    onSend: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     BabyGlassSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
         role = BabyGlassRole.NavigationChrome
     ) {
