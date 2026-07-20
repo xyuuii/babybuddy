@@ -1,7 +1,6 @@
 package com.yueming.baby.ui.screens
 
 import android.Manifest
-import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -53,7 +52,9 @@ import androidx.core.content.ContextCompat
 import com.yueming.baby.data.*
 import com.yueming.baby.ui.components.AppEditorDialog
 import com.yueming.baby.ui.components.AuthenticatedAsyncImage
+import com.yueming.baby.ui.components.BabyDangerButton
 import com.yueming.baby.ui.components.BabyDateWheelDialog
+import com.yueming.baby.ui.components.BabyGlassAlertDialog
 import com.yueming.baby.ui.components.BabyGlassButton
 import com.yueming.baby.ui.components.BabyGlassChip
 import com.yueming.baby.ui.components.BabyGlassRole
@@ -63,7 +64,6 @@ import com.yueming.baby.ui.components.BabyGlassTitle
 import com.yueming.baby.ui.components.BabyPalette
 import com.yueming.baby.ui.components.BabyPrimaryButton
 import com.yueming.baby.ui.components.BabySecondaryButton
-import com.yueming.baby.ui.components.BabyTimeWheelDialog
 import com.yueming.baby.ui.components.LocalBabyBottomBarClearance
 import com.yueming.baby.ui.components.LocalBabyStatusBarClearance
 import com.yueming.baby.ui.components.VideoPlayer
@@ -76,7 +76,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Calendar
@@ -246,11 +245,13 @@ private fun TimelineMonthHeader(label: String, count: Int) {
 fun TimelineScreen() {
     val babyInfo by DataManager.babyInfo.collectAsState()
     val timeline by DataManager.timeline.collectAsState()
+    val isLoading by DataManager.isLoading.collectAsState()
     val allCategories = DataManager.allCategories
     var activeCategory by remember { mutableStateOf("all") }
     var searchQuery by remember { mutableStateOf("") }
     var showAddDialog by remember { mutableStateOf(false) }
     var editingRecord by remember { mutableStateOf<TimelineRecord?>(null) }
+    var deleteConfirmRecord by remember { mutableStateOf<TimelineRecord?>(null) }
     var playVideoPath by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val bottomBarClearance = LocalBabyBottomBarClearance.current
@@ -302,9 +303,6 @@ fun TimelineScreen() {
         }
         groups
     }
-
-    val fabScale = 1f
-    val fabGlow = 0.72f
 
     Box(modifier = Modifier.fillMaxSize().babyPageBackground()) {
         Column(
@@ -359,86 +357,65 @@ fun TimelineScreen() {
                 activeCategoryLabel = activeCategoryLabel
             )
             Spacer(Modifier.height(16.dp))
-            // Header
-            Row(
-                Modifier.fillMaxWidth().height(0.dp).padding(end = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        "${babyInfo.nickname}的成长时光",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "${scopedTimeline.size} 条记录",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
 
-            Spacer(Modifier.height(0.dp))
-
-            // Scrollable filter chips — polished styling
-            LazyRow(
-                modifier = Modifier.height(0.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp)
-            ) {
-                item {
-                    val sel = activeCategory == "all"
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = if (sel) primaryPink else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.clickable { activeCategory = "all" }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Description, null, Modifier.size(14.dp),
-                                tint = if (sel) Color.White else MaterialTheme.colorScheme.onSurface)
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                "全部",
-                                fontSize = 12.sp,
-                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
-                                color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
+            if (isLoading && grouped.isEmpty()) {
+                // ── Loading placeholder ───────────────────────────
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(end = 8.dp, bottom = bottomBarClearance),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = primaryPink)
+                        Spacer(Modifier.height(16.dp))
+                        Text("加载中...", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                items(allCategories, key = { it.id }) { cat ->
-                    val sel = activeCategory == cat.id
-                    val catColor = Color(cat.color)
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = if (sel) catColor else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.clickable { activeCategory = cat.id }
+            } else if (grouped.isEmpty() && scopedTimeline.isNotEmpty()) {
+                // ── Search / filter has no matches ────────────────
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(end = 8.dp, bottom = bottomBarClearance),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Box(
+                            modifier = Modifier
+                                .size(76.dp)
+                                .clip(RoundedCornerShape(28.dp))
+                                .background(primaryPink.copy(alpha = 0.12f)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(catIcon(cat.id), null, Modifier.size(13.dp),
-                                tint = if (sel) Color.White else Color(cat.color))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                cat.label,
-                                fontSize = 12.sp,
-                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
-                                color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = null,
+                                modifier = Modifier.size(34.dp),
+                                tint = primaryPink
                             )
                         }
+                        Text(
+                            text = "未找到匹配记录",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "换个关键词或分类试试。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
                     }
                 }
-            }
-
-            Spacer(Modifier.height(0.dp))
-
-            if (grouped.isEmpty()) {
+            } else if (grouped.isEmpty()) {
                 // ── Warmer empty state ────────────────────────────
                 Box(
                     Modifier
@@ -498,50 +475,6 @@ fun TimelineScreen() {
                                 label = displayLabel,
                                 count = records.size
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth().height(0.dp).padding(top = 6.dp, bottom = 8.dp, end = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = primaryPink.copy(alpha = 0.1f)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Default.CalendarToday, null, Modifier.size(14.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            label,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = primaryPink
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        // Record count badge
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = primaryPink.copy(alpha = 0.2f)
-                                        ) {
-                                            Text(
-                                                "${records.size}条",
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = primaryPink
-                                            )
-                                        }
-                                    }
-                                }
-                                Spacer(Modifier.weight(1f))
-                                HorizontalDivider(
-                                    Modifier.weight(2f),
-                                    thickness = 0.5.dp,
-                                    color = primaryPink.copy(alpha = 0.2f)
-                                )
-                            }
                         }
 
                         // ── Records with timeline connector ────────
@@ -693,7 +626,7 @@ fun TimelineScreen() {
                                                             )?.label ?: record.category,
                                                             style = MaterialTheme.typography.labelSmall,
                                                             fontWeight = FontWeight.Medium,
-                                                            color = catColor
+                                                            color = MaterialTheme.colorScheme.onSurface
                                                         )
                                                     }
                                                 }
@@ -709,11 +642,11 @@ fun TimelineScreen() {
                                                     Box {
                                                         IconButton(
                                                             onClick = { menuExpanded = true },
-                                                            modifier = Modifier.size(24.dp)
+                                                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                                         ) {
                                                             Icon(
                                                                 Icons.Default.MoreVert,
-                                                                contentDescription = null,
+                                                                contentDescription = "更多",
                                                                 Modifier.size(16.dp),
                                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                                                             )
@@ -746,7 +679,7 @@ fun TimelineScreen() {
                                                                 },
                                                                 onClick = {
                                                                     menuExpanded = false
-                                                                    DataManager.deleteRecord(record.id)
+                                                                    deleteConfirmRecord = record
                                                                 },
                                                                 leadingIcon = {
                                                                     Icon(
@@ -953,7 +886,7 @@ fun TimelineScreen() {
                                                         ) {
                                                             Text(
                                                                 " $tag ",
-                                                                color = catColor,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                                 fontSize = 11.sp,
                                                                 modifier = Modifier.padding(
                                                                     horizontal = 7.dp,
@@ -969,10 +902,10 @@ fun TimelineScreen() {
                                 }
                             }
                         }
-
-                        // Bottom spacer for FAB clearance
-                        item { Spacer(Modifier.height(80.dp)) }
                     }
+
+                    // Bottom spacer for FAB clearance
+                    item { Spacer(Modifier.height(80.dp)) }
                 }
             }
         }
@@ -987,14 +920,6 @@ fun TimelineScreen() {
                 .padding(end = 16.dp, bottom = bottomBarClearance)
         ) {
             Box {
-                // Soft halo behind FAB
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(52.dp)
-                        .scale(1f + (fabScale - 1f) * 0.35f)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = fabGlow * 0.018f), CircleShape)
-                )
                 BabyGlassButton(
                     modifier = Modifier.heightIn(min = 62.dp),
                     onClick = addRecord@{
@@ -1042,14 +967,32 @@ fun TimelineScreen() {
                 },
                 onSave = { record ->
                     if (editingRecord != null) {
-                        DataManager.deleteRecord(editingRecord!!.id)
-                        DataManager.addRecord(record)
+                        DataManager.updateRecord(record)
                     } else {
                         DataManager.addRecord(record)
                     }
                     showAddDialog = false
                     editingRecord = null
                 }
+            )
+        }
+
+        // Delete confirm
+        deleteConfirmRecord?.let { record ->
+            BabyGlassAlertDialog(
+                onDismissRequest = { deleteConfirmRecord = null },
+                title = { Text("删除记录") },
+                text = { Text("确定要删除这条记录吗？删除后不可恢复。") },
+                confirmButton = {
+                    BabyDangerButton(
+                        text = "删除",
+                        onClick = {
+                            DataManager.deleteRecord(record.id)
+                            deleteConfirmRecord = null
+                        }
+                    )
+                },
+                dismissButton = { BabySecondaryButton(text = "取消", onClick = { deleteConfirmRecord = null }) }
             )
         }
 
@@ -1092,14 +1035,6 @@ private fun AddRecordDialog(
             )
         )
     }
-    var timeStr by remember {
-        mutableStateOf(
-            "%02d:%02d".format(
-                cal.get(Calendar.HOUR_OF_DAY),
-                cal.get(Calendar.MINUTE)
-            )
-        )
-    }
     var title by remember { mutableStateOf(initialData?.title ?: "") }
     var description by remember { mutableStateOf(initialData?.description ?: "") }
     var category by remember { mutableStateOf(initialData?.category ?: "milestone") }
@@ -1109,7 +1044,6 @@ private fun AddRecordDialog(
     var selectedVideos by remember { mutableStateOf(initialData?.videos ?: emptyList()) }
     var videoPreviewPath by remember { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
-    var showTimePicker by remember { mutableStateOf(false) }
 
     val allCategories = DataManager.allCategories
     val selectedCatConfig = allCategories.find { it.id == category }
@@ -1329,7 +1263,7 @@ private fun AddRecordDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    if (initialData != null) "编辑记录" else "新纪录",
+                    if (initialData != null) "编辑记录" else "新记录",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -1363,8 +1297,8 @@ private fun AddRecordDialog(
                 }
             )
 
-            // ── Date & Time section ────────────────────────────
-            SectionHeader("日期时间", Icons.Default.CalendarToday)
+            // ── Date section ───────────────────────────────────
+            SectionHeader("日期", Icons.Default.CalendarToday)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1374,12 +1308,6 @@ private fun AddRecordDialog(
                     onClick = { showDatePicker = true },
                     modifier = Modifier.weight(1f),
                     leadingIcon = Icons.Default.CalendarToday
-                )
-                BabySecondaryButton(
-                    text = timeStr,
-                    onClick = { showTimePicker = true },
-                    modifier = Modifier.weight(1f),
-                    leadingIcon = Icons.Default.Schedule
                 )
             }
 
@@ -1404,7 +1332,6 @@ private fun AddRecordDialog(
 
             // Sub-category selector
             if (hasSubCategories) {
-                Spacer(Modifier.height(-8.dp))
                 Text(
                     "子分类",
                     style = MaterialTheme.typography.labelSmall,
@@ -1450,7 +1377,8 @@ private fun AddRecordDialog(
                             },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .size(22.dp)
+                                .sizeIn(minWidth = 40.dp, minHeight = 40.dp)
+                                .padding(9.dp)
                                 .background(
                                     Color.Black.copy(alpha = 0.55f),
                                     RoundedCornerShape(11.dp)
@@ -1530,7 +1458,8 @@ private fun AddRecordDialog(
                             },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .size(22.dp)
+                                .sizeIn(minWidth = 40.dp, minHeight = 40.dp)
+                                .padding(9.dp)
                                 .background(
                                     Color.Black.copy(alpha = 0.55f),
                                     RoundedCornerShape(11.dp)
@@ -1700,21 +1629,6 @@ private fun AddRecordDialog(
     }
 
     // ── Video preview ──────────────────────────────────────────────
-    if (showTimePicker) {
-        val parts = timeStr.split(":")
-        val safeTime = LocalTime.of(
-            parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 12,
-            parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
-        )
-        BabyTimeWheelDialog(
-            initialTime = safeTime,
-            onTimeSelected = { selectedTime ->
-                timeStr = "%02d:%02d".format(selectedTime.hour, selectedTime.minute)
-            },
-            onDismiss = { showTimePicker = false }
-        )
-    }
-
     videoPreviewPath?.let { path ->
         Dialog(
             onDismissRequest = { videoPreviewPath = null },

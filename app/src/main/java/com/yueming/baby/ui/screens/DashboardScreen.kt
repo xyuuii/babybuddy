@@ -1,4 +1,4 @@
-﻿package com.yueming.baby.ui.screens
+package com.yueming.baby.ui.screens
 
 import android.Manifest
 import android.content.ActivityNotFoundException
@@ -19,24 +19,19 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.rememberDatePickerState
 import java.time.Instant
 import java.time.ZoneId
 import java.time.LocalDateTime
@@ -52,11 +47,10 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -68,6 +62,7 @@ import com.yueming.baby.data.*
 import com.yueming.baby.ui.components.AppEditorDialog
 import com.yueming.baby.ui.components.AuthenticatedAsyncImage
 import com.yueming.baby.ui.components.BabyContentCard
+import com.yueming.baby.ui.components.BabyDangerButton
 import com.yueming.baby.ui.components.BabyDateWheelDialog
 import com.yueming.baby.ui.components.BabyDynamicContentCard
 import com.yueming.baby.ui.components.BabyGlassAlertDialog
@@ -96,7 +91,6 @@ import com.yueming.baby.ui.motion.miuixFadeSlideIn
 import com.yueming.baby.ui.motion.miuixPressable
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -105,8 +99,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.util.UUID
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 private const val DASHBOARD_RECENT_MEDIA_LIMIT = 24
 private const val DASHBOARD_STATE_COALESCE_MS = 48L
@@ -285,6 +277,7 @@ fun DashboardScreen(
     var showVaccineScreen by remember { mutableStateOf(false) }
     var showReminderEditor by remember { mutableStateOf(false) }
     var editingReminder by remember { mutableStateOf<Reminder?>(null) }
+    var reminderPendingDelete by remember { mutableStateOf<Reminder?>(null) }
     var pendingReminderSave by remember { mutableStateOf<Pair<Reminder, Boolean>?>(null) }
 
     fun persistReminder(reminder: Reminder, addToCalendar: Boolean) {
@@ -338,18 +331,10 @@ fun DashboardScreen(
     var showRecentMedia by remember(babyInfo.id) { mutableStateOf(false) }
 
     LaunchedEffect(isLoading, babies.isEmpty(), babyInfo.id) {
-        loadAvatarImage = false
-        showDeferredDashboardContent = false
-        showRecentMedia = false
-        if (!isLoading && babies.isNotEmpty()) {
-            withFrameNanos { }
-            delay(48)
-            loadAvatarImage = true
-            delay(72)
-            showDeferredDashboardContent = true
-            delay(120)
-            showRecentMedia = true
-        }
+        val ready = !isLoading && babies.isNotEmpty()
+        loadAvatarImage = ready
+        showDeferredDashboardContent = ready
+        showRecentMedia = ready
     }
 
     if (isLoading) {
@@ -437,7 +422,7 @@ fun DashboardScreen(
                         showReminderEditor = true
                     },
                     onComplete = { DataManager.completeReminder(it.id) },
-                    onDelete = { DataManager.deleteReminder(it.id) },
+                    onDelete = { reminderPendingDelete = it },
                     modifier = Modifier
                         .animateItem()
                         .miuixFadeSlideIn(delayMillis = 70)
@@ -527,6 +512,27 @@ fun DashboardScreen(
                 saveReminder(reminder, addToCalendar)
                 showReminderEditor = false
                 editingReminder = null
+            }
+        )
+    }
+
+    // Delete reminder confirmation
+    reminderPendingDelete?.let { reminder ->
+        BabyGlassAlertDialog(
+            onDismissRequest = { reminderPendingDelete = null },
+            title = { Text("确认删除") },
+            text = { Text("确定要删除提醒「${reminder.title}」吗？此操作不可撤销。") },
+            confirmButton = {
+                BabyDangerButton(
+                    text = "删除",
+                    onClick = {
+                        DataManager.deleteReminder(reminder.id)
+                        reminderPendingDelete = null
+                    }
+                )
+            },
+            dismissButton = {
+                BabySecondaryButton(text = "取消", onClick = { reminderPendingDelete = null })
             }
         )
     }
@@ -665,8 +671,7 @@ private fun DashboardTodaySummary(
         BabyDynamicContentCard(
             modifier = Modifier.fillMaxWidth(),
             accent = BabyPalette.Rose,
-            cornerRadius = 28.dp,
-            onClick = onAvatarClick
+            cornerRadius = 28.dp
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -1239,7 +1244,12 @@ private fun DashboardMediaLightbox(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.92f)),
+                .background(Color.Black.copy(alpha = 0.92f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                ),
             contentAlignment = Alignment.Center
         ) {
             Column(
@@ -1247,7 +1257,6 @@ private fun DashboardMediaLightbox(
                 modifier = Modifier.padding(16.dp)
             ) {
                 Card(
-                    modifier = Modifier.clickable { },
                     shape = RoundedCornerShape(20.dp)
                 ) {
                     AuthenticatedAsyncImage(
@@ -1336,7 +1345,7 @@ private fun ReminderDashboardPanel(
                     icon = Icons.Default.Add,
                     onClick = onAdd,
                     modifier = Modifier
-                        .size(42.dp),
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                     contentDescription = "添加提醒",
                     accent = accent
                 )
@@ -1401,7 +1410,7 @@ private fun ReminderPrimaryDashboardRow(
     ) {
         IconButton(
             onClick = onComplete,
-            modifier = Modifier.size(38.dp)
+            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
         ) {
             Icon(Icons.Default.RadioButtonUnchecked, contentDescription = "完成提醒", tint = accent)
         }
@@ -1442,7 +1451,7 @@ private fun ReminderPrimaryDashboardRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+        IconButton(onClick = onDelete, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
             Icon(Icons.Default.DeleteOutline, contentDescription = "删除提醒", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -1467,7 +1476,7 @@ private fun ReminderDashboardRow(
     ) {
         IconButton(
             onClick = onComplete,
-            modifier = Modifier.size(36.dp)
+            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
         ) {
             Icon(Icons.Default.RadioButtonUnchecked, contentDescription = "完成提醒", tint = accent)
         }
@@ -1503,7 +1512,7 @@ private fun ReminderDashboardRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+        IconButton(onClick = onDelete, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
             Icon(Icons.Default.DeleteOutline, contentDescription = "删除提醒", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -1522,7 +1531,7 @@ private fun ReminderEditorDialog(
     val initialDateTime = remember(initialDueAt) {
         LocalDateTime.ofInstant(Instant.ofEpochMilli(initialDueAt), ZoneId.systemDefault())
     }
-    var title by remember(reminder?.id) { mutableStateOf(reminder?.title ?: "复查血常规") }
+    var title by remember(reminder?.id) { mutableStateOf(reminder?.title ?: "") }
     var category by remember(reminder?.id) { mutableStateOf(reminder?.category ?: REMINDER_CATEGORY_CHECKUP) }
     var notes by remember(reminder?.id) { mutableStateOf(reminder?.notes ?: "") }
     var dueDate by remember(reminder?.id) { mutableStateOf(initialDateTime.toLocalDate()) }
@@ -1879,51 +1888,6 @@ private fun launchReminderCalendarInsert(context: android.content.Context, remin
 }
 
 @Composable
-private fun DashboardSectionTitle(
-    icon: ImageVector,
-    accent: Color,
-    title: String,
-    subtitle: String? = null
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(accent.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, null, Modifier.size(18.dp), tint = accent)
-        }
-        Spacer(Modifier.width(10.dp))
-        Column {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            subtitle?.let {
-                Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
-}
-
-@Composable
-private fun DashboardInfoChip(label: String, value: String, accent: Color) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(accent.copy(alpha = 0.12f))
-            .padding(horizontal = 11.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = accent, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.width(6.dp))
-        Text(value, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
 private fun DashboardPill(text: String, accent: Color) {
     Box(
         modifier = Modifier
@@ -1970,88 +1934,6 @@ private fun MiuixDashboardPanel(
     }
 }
 
-@Composable
-private fun MiuixActionCard(
-    icon: ImageVector,
-    accent: Color,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    BabyDynamicContentCard(
-        modifier = modifier
-            .miuixPressable(interactionSource)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            ),
-        accent = accent,
-        cornerRadius = 30.dp
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp).fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                Modifier.size(44.dp).clip(RoundedCornerShape(16.dp))
-                    .background(accent.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, null, Modifier.size(20.dp), tint = accent)
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(3.dp))
-                Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Box(
-                Modifier.size(30.dp).clip(RoundedCornerShape(50))
-                    .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.8f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.ChevronRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f))
-            }
-        }
-    }
-}
-
-@Composable
-private fun AnimatedStatCard(
-    modifier: Modifier,
-    icon: ImageVector,
-    accent: Color,
-    value: String,
-    label: String
-) {
-    BabyDynamicContentCard(
-        modifier = modifier,
-        accent = accent,
-        cornerRadius = 28.dp
-    ) {
-        Column(Modifier.padding(18.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Box(
-                    Modifier.size(38.dp).clip(RoundedCornerShape(14.dp))
-                        .background(Color.White.copy(alpha = 0.65f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(icon, null, Modifier.size(18.dp), tint = accent)
-                }
-                Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddBabyDialog(
@@ -2060,7 +1942,7 @@ private fun AddBabyDialog(
 ) {
     var name by remember { mutableStateOf("") }
     var nickname by remember { mutableStateOf("") }
-    var birthDate by remember { mutableStateOf("2025-01-01") }
+    var birthDate by remember { mutableStateOf(LocalDate.now().toString()) }
     var gender by remember { mutableStateOf("girl") }
     var showAddDatePicker by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -2104,10 +1986,13 @@ private fun AddBabyDialog(
             BabyPrimaryButton(
                 text = "添加",
                 onClick = {
-                    if (name.isNotBlank() && nickname.isNotBlank()) {
+                    if (LocalDate.parse(birthDate).isAfter(LocalDate.now())) {
+                        Toast.makeText(context, "出生日期不能是未来日期", Toast.LENGTH_SHORT).show()
+                    } else {
                         onAdd(BabyInfo(name = name.trim(), nickname = nickname.trim(), birthDate = birthDate, gender = gender))
                     }
-                }
+                },
+                enabled = name.isNotBlank() && nickname.isNotBlank()
             )
         },
         dismissButton = { BabySecondaryButton(text = "取消", onClick = onDismiss) }
@@ -2156,6 +2041,11 @@ private fun GrowthEntrySheet(
     var selectedVideos by remember { mutableStateOf<List<String>>(emptyList()) }
     var videoPreviewPath by remember { mutableStateOf<String?>(null) }
     var showGrowthDatePicker by remember { mutableStateOf(false) }
+
+    val heightValue = height.trim().toFloatOrNull()
+    val weightValue = weight.trim().toFloatOrNull()
+    val canSaveGrowth = heightValue != null && heightValue in 20f..150f &&
+        (weight.isBlank() || (weightValue != null && weightValue in 1f..40f))
 
     val growthPhotoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -2212,7 +2102,8 @@ private fun GrowthEntrySheet(
                 label = "身高 (cm)",
                 placeholder = "如：78.5",
                 modifier = Modifier.fillMaxWidth(),
-                singleLine = true
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
             )
 
             BabyGlassTextField(
@@ -2221,7 +2112,8 @@ private fun GrowthEntrySheet(
                 label = "体重 (kg，可选)",
                 placeholder = "如：10.2",
                 modifier = Modifier.fillMaxWidth(),
-                singleLine = true
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
             )
 
             BabySecondaryButton(
@@ -2327,7 +2219,7 @@ private fun GrowthEntrySheet(
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = height.trim().isNotEmpty()
+                enabled = canSaveGrowth
             )
         }
     }
@@ -2421,7 +2313,7 @@ private fun MilestoneDetailDialog(
                         modifier = Modifier.fillMaxWidth().clickable { onEntry(milestone) },
                         shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = if (isCurrentAge) Color(0xFFFFF3E0) else MaterialTheme.colorScheme.surfaceContainer
+                            containerColor = if (isCurrentAge) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainer
                         ),
                         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                     ) {
@@ -2433,18 +2325,19 @@ private fun MilestoneDetailDialog(
                                 tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(milestone.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                Text(milestone.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
+                                    color = if (isCurrentAge) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurface)
                                 Text(milestone.description, style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    color = if (isCurrentAge) MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("${milestone.ageMonths}月",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isCurrentAge) Color(0xFFFF9800) else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    color = if (isCurrentAge) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (isCurrentAge) {
                                     Text("当前",
                                         fontSize = 10.sp,
-                                        color = Color(0xFFFF9800),
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
                                         fontWeight = FontWeight.Bold)
                                 }
                             }
@@ -2698,130 +2591,4 @@ fun YueMingTimePicker(
         onTimeSelected = onTimeSelected,
         onDismiss = onDismiss
     )
-}
-
-@Composable
-private fun MiuixWheelPicker(
-    values: List<Int>,
-    selectedValue: Int,
-    onValueChange: (Int) -> Unit,
-    valueLabel: (Int) -> String,
-    modifier: Modifier = Modifier,
-    itemHeight: Dp = 42.dp
-) {
-    val visibleItems = 5
-    val centerPadding = visibleItems / 2
-    val displayValues = remember(values) {
-        List(centerPadding) { null } + values.map<Int, Int?> { it } + List(centerPadding) { null }
-    }
-    val initialIndex = remember(values, selectedValue) {
-        values.indexOf(selectedValue).coerceAtLeast(0)
-    }
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
-    val density = LocalDensity.current
-    val itemHeightPx = with(density) { itemHeight.toPx() }
-    val scope = rememberCoroutineScope()
-    val latestOnValueChange by rememberUpdatedState(onValueChange)
-
-    fun nearestValueIndex(): Int {
-        if (values.isEmpty()) return 0
-        val scrollRows = (listState.firstVisibleItemScrollOffset / itemHeightPx).roundToInt()
-        return (listState.firstVisibleItemIndex + scrollRows).coerceIn(values.indices)
-    }
-
-    LaunchedEffect(values, listState, itemHeightPx) {
-        snapshotFlow { nearestValueIndex() }
-            .distinctUntilChanged()
-            .collect { index ->
-                values.getOrNull(index)?.let(latestOnValueChange)
-            }
-    }
-
-    LaunchedEffect(values, listState, itemHeightPx) {
-        snapshotFlow { listState.isScrollInProgress }
-            .distinctUntilChanged()
-            .collect { isScrolling ->
-                if (!isScrolling && listState.firstVisibleItemScrollOffset != 0) {
-                    listState.animateScrollToItem(nearestValueIndex())
-                }
-            }
-    }
-
-    Box(
-        modifier = modifier
-            .height(itemHeight * visibleItems)
-            .clip(RoundedCornerShape(22.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.38f))
-            .border(
-                BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)),
-                RoundedCornerShape(22.dp)
-            )
-    ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            userScrollEnabled = true
-        ) {
-            itemsIndexed(
-                items = displayValues,
-                key = { index, value -> value?.let { "value-$it" } ?: "pad-$index" }
-            ) { index, value ->
-                val valueIndex = index - centerPadding
-                val distance = abs(valueIndex - values.indexOf(selectedValue))
-                val isSelected = value == selectedValue
-                val contentColor = if (isSelected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                        alpha = when (distance) {
-                            1 -> 0.72f
-                            2 -> 0.42f
-                            else -> 0.24f
-                        }
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(itemHeight)
-                        .clickable(enabled = value != null) {
-                            val targetIndex = valueIndex.coerceIn(values.indices)
-                            values.getOrNull(targetIndex)?.let(latestOnValueChange)
-                            scope.launch { listState.animateScrollToItem(targetIndex) }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (value != null) {
-                        Text(
-                            text = valueLabel(value),
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.Center,
-                            style = if (isSelected) {
-                                MaterialTheme.typography.headlineSmall
-                            } else {
-                                MaterialTheme.typography.titleMedium
-                            },
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = contentColor
-                        )
-                    }
-                }
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .fillMaxWidth()
-                .height(itemHeight)
-                .padding(horizontal = 8.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
-                .border(
-                    BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
-                    RoundedCornerShape(16.dp)
-                )
-        )
-    }
 }

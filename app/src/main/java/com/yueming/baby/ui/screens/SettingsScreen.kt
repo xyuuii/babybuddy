@@ -82,7 +82,6 @@ fun SettingsScreen() {
     val aiConfig by DataManager.aiConfig.collectAsState()
     val customCategories by DataManager.customCategories.collectAsState()
     val themeMode by DataManager.themeMode.collectAsState()
-    val webDavConfig by DataManager.webDavConfig.collectAsState()
     val cloudStorageConfig by DataManager.cloudStorageConfig.collectAsState()
     val syncStatus by DataManager.syncStatus.collectAsState()
     val allCategories = DataManager.allCategories
@@ -103,7 +102,6 @@ fun SettingsScreen() {
     var showThemeSheet by remember { mutableStateOf(false) }
     var showCategorySheet by remember { mutableStateOf(false) }
     var showAddBabySheet by remember { mutableStateOf(false) }
-    var showWebDavSheet by remember { mutableStateOf(false) }
     var showCloudStorageSheet by remember { mutableStateOf(false) }
     var showClearDataConfirm by remember { mutableStateOf(false) }
     var showSyncCenter by remember { mutableStateOf(false) }
@@ -263,7 +261,7 @@ fun SettingsScreen() {
                     Text("Jetpack Compose + Material3 + Room",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("Font: optional MiSans local font",
+                    Text("字体：可选本地 MiSans 字体",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(12.dp))
@@ -417,16 +415,6 @@ fun SettingsScreen() {
         )
     }
 
-    // WebDAV Config Sheet
-    if (showWebDavSheet) {
-        WebDavConfigSheet(
-            currentConfig = webDavConfig,
-            onDismiss = { showWebDavSheet = false },
-            onSave = { config -> DataManager.saveWebDavConfig(config) },
-            onClear = { DataManager.clearWebDavConfig() }
-        )
-    }
-
     // Cloud Storage Config Sheet
     if (showCloudStorageSheet) {
         CloudStorageConfigSheet(
@@ -540,37 +528,6 @@ private fun SettingsGroupCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val cardCorner by animateDpAsState(
-        targetValue = if (pressed) 34.dp else 30.dp,
-        animationSpec = BabyMotion.cardShapeSpring(),
-        label = "settingsGroupCardCorner"
-    )
-    val iconCorner by animateDpAsState(
-        targetValue = if (pressed) 22.dp else 18.dp,
-        animationSpec = BabyMotion.cardShapeSpring(),
-        label = "settingsGroupIconCorner"
-    )
-    val containerColor by animateColorAsState(
-        targetValue = if (pressed) {
-            MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
-        } else {
-            MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
-        },
-        animationSpec = tween(durationMillis = 180, easing = BabyMotion.fadeThroughEase),
-        label = "settingsGroupContainer"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (pressed) {
-            iconTint.copy(alpha = 0.24f)
-        } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.34f)
-        },
-        animationSpec = tween(durationMillis = 180, easing = BabyMotion.fadeThroughEase),
-        label = "settingsGroupBorder"
-    )
-
     BabySettingsRow(
         icon = icon,
         title = title,
@@ -816,6 +773,9 @@ private fun BabyInfoSheet(
     var form by remember { mutableStateOf(babyInfo) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
+    val birthDateFuture = runCatching {
+        LocalDate.parse(form.birthDate).isAfter(LocalDate.now())
+    }.getOrDefault(false)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -864,7 +824,7 @@ private fun BabyInfoSheet(
                         AuthenticatedAsyncImage(model = form.avatar, contentDescription = null,
                             modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     } else {
-                        Icon(Icons.Default.Person, null, Modifier.size(36.dp), tint = Color.White)
+                        Icon(Icons.Default.Person, null, Modifier.size(36.dp), tint = Color(0xFFEC407A))
                     }
                 }
             }
@@ -882,6 +842,13 @@ private fun BabyInfoSheet(
                 onClick = { showDatePicker = true },
                 modifier = Modifier.fillMaxWidth()
             )
+            if (birthDateFuture) {
+                Text(
+                    "出生日期不能晚于今天",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("girl" to "女宝宝", "boy" to "男宝宝").forEach { (g, label) ->
                     BabyGlassChip(
@@ -896,10 +863,9 @@ private fun BabyInfoSheet(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BabyPrimaryButton(
                     text = "保存",
-                    onClick = {
-                        if (form.name.isNotBlank() && form.nickname.isNotBlank()) onSave(form)
-                    },
-                    modifier = Modifier.weight(1f)
+                    onClick = { onSave(form) },
+                    modifier = Modifier.weight(1f),
+                    enabled = form.name.isNotBlank() && form.nickname.isNotBlank() && !birthDateFuture
                 )
                 BabySecondaryButton(
                     text = "添加宝宝",
@@ -962,9 +928,12 @@ private fun AddBabySheet(
 ) {
     var name by remember { mutableStateOf("") }
     var nickname by remember { mutableStateOf("") }
-    var birthDate by remember { mutableStateOf("2025-01-01") }
+    var birthDate by remember { mutableStateOf(LocalDate.now().toString()) }
     var gender by remember { mutableStateOf("girl") }
     var showDatePicker by remember { mutableStateOf(false) }
+    val birthDateFuture = runCatching {
+        LocalDate.parse(birthDate).isAfter(LocalDate.now())
+    }.getOrDefault(false)
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.86f
@@ -999,6 +968,13 @@ private fun AddBabySheet(
                 onClick = { showDatePicker = true },
                 modifier = Modifier.fillMaxWidth()
             )
+            if (birthDateFuture) {
+                Text(
+                    "出生日期不能晚于今天",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("girl" to "女宝宝", "boy" to "男宝宝").forEach { (g, label) ->
                     BabyGlassChip(
@@ -1013,14 +989,13 @@ private fun AddBabySheet(
             BabyPrimaryButton(
                 text = "添加",
                 onClick = {
-                    if (name.isNotBlank() && nickname.isNotBlank()) {
-                        onAdd(BabyInfo(
-                            name = name.trim(), nickname = nickname.trim(),
-                            birthDate = birthDate, gender = gender
-                        ))
-                    }
+                    onAdd(BabyInfo(
+                        name = name.trim(), nickname = nickname.trim(),
+                        birthDate = birthDate, gender = gender
+                    ))
                 },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                enabled = name.isNotBlank() && nickname.isNotBlank() && !birthDateFuture
             )
         }
     }
@@ -1267,6 +1242,7 @@ private fun AIProfileEditFormRedesigned(
     var form by remember { mutableStateOf(profile) }
     var isTesting by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
+    var showApiKey by remember { mutableStateOf(false) }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1305,7 +1281,16 @@ private fun AIProfileEditFormRedesigned(
                 BabyGlassTextField(
                     value = form.apiKey, onValueChange = { form = form.copy(apiKey = it) },
                     label = "API Key",
-                    modifier = Modifier.fillMaxWidth(), singleLine = true
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showApiKey = !showApiKey }) {
+                            Icon(
+                                if (showApiKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showApiKey) "隐藏密码" else "显示密码"
+                            )
+                        }
+                    }
                 )
             }
         }
@@ -1414,12 +1399,9 @@ private fun AIProfileEditFormRedesigned(
             )
             BabyPrimaryButton(
                 text = "保存",
-                onClick = {
-                    if (form.name.isNotBlank() && form.apiBaseUrl.isNotBlank()) {
-                        onSave(form)
-                    }
-                },
-                modifier = Modifier.weight(1f)
+                onClick = { onSave(form) },
+                modifier = Modifier.weight(1f),
+                enabled = form.name.isNotBlank() && form.apiBaseUrl.isNotBlank()
             )
         }
     }
@@ -1454,7 +1436,7 @@ private fun ThemeSheet(
             Text("选择主题", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             listOf(
                 Triple(ThemeMode.LIGHT, "亮色", Icons.Default.LightMode),
-                Triple(ThemeMode.DARK, "暗色", Icons.Default.Star),
+                Triple(ThemeMode.DARK, "暗色", Icons.Default.DarkMode),
                 Triple(ThemeMode.SYSTEM, "跟随系统", Icons.Default.BrightnessAuto)
             ).forEach { (mode, label, icon) ->
                 val selected = currentMode == mode
@@ -1492,6 +1474,7 @@ private fun CategorySheet(
     var newSubName by remember { mutableStateOf("") }
     var editingSub by remember { mutableStateOf<Pair<String, CategoryConfig.SubCategory>?>(null) }
     var editSubName by remember { mutableStateOf("") }
+    var deleteConfirmCat by remember { mutableStateOf<CategoryConfig?>(null) }
 
     val presetColors = listOf(0xFFf8c8d8, 0xFFf6ba6d, 0xFFa5d8dd, 0xFFc4b5fd, 0xFF86efac, 0xFFfde68a)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1563,9 +1546,10 @@ private fun CategorySheet(
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f))
                                 } else {
                                     BabyGlassIconButton(
-                                        icon = Icons.Default.Close,
-                                        onClick = { onRemove(cat.id) },
-                                        modifier = Modifier.size(36.dp),
+                                        icon = Icons.Default.Delete,
+                                        onClick = { deleteConfirmCat = cat },
+                                        modifier = Modifier.size(48.dp),
+                                        contentDescription = "删除分类",
                                         accent = MaterialTheme.colorScheme.error
                                     )
                                 }
@@ -1655,13 +1639,12 @@ private fun CategorySheet(
                                             BabyPrimaryButton(
                                                 text = "添加",
                                                 onClick = {
-                                                    if (newSubName.isNotBlank()) {
-                                                        DataManager.addSubCategory(cat.id, newSubName.trim())
-                                                        newSubName = ""
-                                                        showAddSub = null
-                                                    }
+                                                    DataManager.addSubCategory(cat.id, newSubName.trim())
+                                                    newSubName = ""
+                                                    showAddSub = null
                                                 },
-                                                modifier = Modifier.weight(1f)
+                                                modifier = Modifier.weight(1f),
+                                                enabled = newSubName.isNotBlank()
                                             )
                                             BabySecondaryButton(
                                                 text = "取消",
@@ -1717,16 +1700,15 @@ private fun CategorySheet(
                             BabyPrimaryButton(
                                 text = "添加",
                                 onClick = {
-                                    if (newLabel.isNotBlank()) {
-                                        onAdd(CategoryConfig(
-                                            id = "custom-${System.currentTimeMillis()}",
-                                            label = newLabel.trim(), icon = "Tag",
-                                            color = newColor, isDefault = false
-                                        ))
-                                        newLabel = ""; showAdd = false
-                                    }
+                                    onAdd(CategoryConfig(
+                                        id = "custom-${System.currentTimeMillis()}",
+                                        label = newLabel.trim(), icon = "Tag",
+                                        color = newColor, isDefault = false
+                                    ))
+                                    newLabel = ""; showAdd = false
                                 },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f),
+                                enabled = newLabel.isNotBlank()
                             )
                             BabySecondaryButton(text = "取消", onClick = { showAdd = false }, modifier = Modifier.weight(1f))
                         }
@@ -1741,6 +1723,26 @@ private fun CategorySheet(
                 )
             }
         }
+    }
+
+    // Delete custom category confirmation
+    deleteConfirmCat?.let { cat ->
+        BabyGlassAlertDialog(
+            onDismissRequest = { deleteConfirmCat = null },
+            title = { Text("确认删除", fontWeight = FontWeight.Bold) },
+            text = { Text("确定要删除分类「${cat.label}」吗？") },
+            confirmButton = {
+                BabyDangerButton(
+                    text = "删除",
+                    onClick = {
+                        onRemove(cat.id)
+                        deleteConfirmCat = null
+                    },
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
+                )
+            },
+            dismissButton = { BabySecondaryButton(text = "取消", onClick = { deleteConfirmCat = null }) }
+        )
     }
 
     // Edit sub-category dialog
@@ -1772,151 +1774,6 @@ private fun CategorySheet(
             },
             dismissButton = { BabySecondaryButton(text = "取消", onClick = { editingSub = null }) }
         )
-    }
-}@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun WebDavConfigSheet(
-    currentConfig: WebDavManager.WebDavConfig?,
-    onDismiss: () -> Unit,
-    onSave: (WebDavManager.WebDavConfig) -> Unit,
-    onClear: () -> Unit
-) {
-    var url by remember { mutableStateOf(currentConfig?.url ?: "") }
-    var username by remember { mutableStateOf(currentConfig?.username ?: "") }
-    var password by remember { mutableStateOf(currentConfig?.password ?: "") }
-    var dataPath by remember { mutableStateOf(currentConfig?.dataPath ?: "/babybuddy/data") }
-    var showPassword by remember { mutableStateOf(false) }
-    var isTesting by remember { mutableStateOf(false) }
-    var testResult by remember { mutableStateOf<String?>(null) }
-    var dirContents by remember { mutableStateOf<List<String>>(emptyList()) }
-    val context = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.86f
-
-    BabyGlassModalSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = maxSheetHeight)
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 24.dp)
-                .padding(top = 12.dp)
-                .padding(bottom = 56.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("WebDAV 配置", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "关闭")
-                }
-            }
-
-            MiuixSheetCard(title = "连接信息") {
-                BabyGlassTextField(
-                    value = url, onValueChange = { url = it },
-                    label = "服务器地址",
-                    placeholder = "https://dav.example.com",
-                    modifier = Modifier.fillMaxWidth(), singleLine = true
-                )
-                BabyGlassTextField(
-                    value = username, onValueChange = { username = it },
-                    label = "用户名",
-                    modifier = Modifier.fillMaxWidth(), singleLine = true
-                )
-                BabyGlassTextField(
-                    value = password, onValueChange = { password = it },
-                    label = "密码",
-                    modifier = Modifier.fillMaxWidth(), singleLine = true,
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { showPassword = !showPassword }) {
-                            Icon(if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility, null)
-                        }
-                    }
-                )
-                BabyGlassTextField(
-                    value = dataPath, onValueChange = { dataPath = it },
-                    label = "数据路径",
-                    placeholder = "/babybuddy/data",
-                    modifier = Modifier.fillMaxWidth(), singleLine = true
-                )
-            }
-
-            testResult?.let {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (it.contains("连接成功")) {
-                        Icon(Icons.Default.CheckCircle, null, Modifier.size(16.dp), tint = Color(0xFF4CAF50))
-                    } else {
-                        Icon(Icons.Default.Cancel, null, Modifier.size(16.dp), tint = Color(0xFFEF5350))
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Text(it, style = MaterialTheme.typography.labelSmall,
-                        color = if (it.contains("连接成功")) Color(0xFF4CAF50) else Color(0xFFEF5350))
-                }
-                if (dirContents.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text("备份目录内容 (${dirContents.size} 个文件):",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    dirContents.take(5).forEach { file ->
-                        Text("  • $file", style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
-                    }
-                }
-            }
-
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BabySecondaryButton(
-                    text = if (isTesting) "测试中" else "测试连接",
-                    onClick = {
-                        if (url.isNotBlank()) {
-                            isTesting = true
-                            testResult = null
-                            dirContents = emptyList()
-                            val config = WebDavManager.WebDavConfig(url.trim(), username, password, dataPath.trim())
-                            DataManager.testWebDavConnection(config) { result ->
-                                isTesting = false
-                                result.onSuccess { testRes ->
-                                    testResult = if (testRes.success) "连接成功" else testRes.message
-                                    dirContents = testRes.directoryContents
-                                }.onFailure {
-                                    testResult = "连接失败: ${it.message}"
-                                }
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    enabled = !isTesting,
-                    leadingIcon = Icons.Default.NetworkCheck
-                )
-                BabyPrimaryButton(
-                    text = "保存",
-                    onClick = {
-                        if (url.isNotBlank()) {
-                            onSave(WebDavManager.WebDavConfig(url.trim(), username, password, dataPath.trim()))
-                            onDismiss()
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            if (currentConfig != null) {
-                BabyDangerButton(
-                    text = "清除 WebDAV 配置",
-                    onClick = { onClear(); onDismiss() },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
     }
 }
 
@@ -2125,18 +1982,17 @@ private fun CloudStorageConfigSheet(
                 BabyPrimaryButton(
                     text = "保存",
                     onClick = {
-                        if (host.isNotBlank()) {
-                            onSave(CloudStorageConfig(
-                                protocol = protocol, host = host.trim(),
-                                port = port.toIntOrNull() ?: 5005, username = username,
-                                password = password, webdavPath = webdavPath.trim(),
-                                smbShare = smbShare.trim(), smbDomain = smbDomain.trim(),
-                                ftpPath = ftpPath.trim()
-                            ))
-                            onDismiss()
-                        }
+                        onSave(CloudStorageConfig(
+                            protocol = protocol, host = host.trim(),
+                            port = port.toIntOrNull() ?: 5005, username = username,
+                            password = password, webdavPath = webdavPath.trim(),
+                            smbShare = smbShare.trim(), smbDomain = smbDomain.trim(),
+                            ftpPath = ftpPath.trim()
+                        ))
+                        onDismiss()
                     },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    enabled = host.isNotBlank()
                 )
             }
         }

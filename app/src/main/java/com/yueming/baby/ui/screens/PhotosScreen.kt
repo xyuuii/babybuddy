@@ -101,12 +101,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -139,7 +141,6 @@ import com.yueming.baby.ui.motion.BabyMotion
 import com.yueming.baby.ui.motion.miuixFadeSlideIn
 import com.yueming.baby.ui.motion.motionCardPress
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -300,7 +301,8 @@ private fun MediaGridCard(
     isUploading: Boolean,
     uploadError: String?,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    onRetryUpload: () -> Unit
 ) {
     val isVideo = photo.isVideoMedia()
     val interactionSource = remember { MutableInteractionSource() }
@@ -385,7 +387,8 @@ private fun MediaGridCard(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xAAE53935)),
+                        .background(Color(0xAAE53935))
+                        .clickable(onClick = onRetryUpload),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -397,6 +400,8 @@ private fun MediaGridCard(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text("上传失败", color = Color.White, fontSize = 11.sp)
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text("点击重试", color = Color.White.copy(alpha = 0.85f), fontSize = 10.sp)
                     }
                 }
             }
@@ -568,6 +573,7 @@ fun PhotosScreen() {
     var editDate by remember { mutableStateOf("") }
     var editPhotoId by remember { mutableStateOf("") }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var viewerDeletePhotoId by remember { mutableStateOf<String?>(null) }
     var gridThumbSize by rememberSaveable { mutableFloatStateOf(128f) }
 
     val scopedPhotos = remember(photos, babyInfo.id) {
@@ -586,6 +592,14 @@ fun PhotosScreen() {
 
     val pinchZoomState = rememberTransformableState { zoomChange, _, _ ->
         gridThumbSize = (gridThumbSize * zoomChange).coerceIn(92f, 188f)
+    }
+
+    // Snap pinch-driven thumb size to discrete steps so the grid only reflows when crossing a step
+    val gridCellSize by remember {
+        derivedStateOf {
+            val steps = listOf(90f, 120f, 150f, 180f)
+            steps.minByOrNull { kotlin.math.abs(it - gridThumbSize) } ?: gridThumbSize
+        }
     }
 
     val firstVisibleDateLabel by remember(gridState, gridItems) {
@@ -615,23 +629,32 @@ fun PhotosScreen() {
             val id = "photo-${UUID.randomUUID().toString().take(8)}"
             uploadingIds = uploadingIds + id
             scope.launch {
-                val (localUrl, thumbnailPath) = withContext(Dispatchers.IO) {
+                val copied = withContext(Dispatchers.IO) {
                     val localPath = if (isVideo) {
                         DataManager.copyVideoToInternalStorage(uri)
                     } else {
                         DataManager.copyPhotoToInternalStorage(uri)
                     }
-                    val thumb = ThumbnailManager.generateThumbnail(context, uri, isVideo = isVideo)
-                    (localPath ?: uri.toString()) to thumb
+                    if (localPath == null) {
+                        null
+                    } else {
+                        val thumb = ThumbnailManager.generateThumbnail(context, uri, isVideo = isVideo)
+                        localPath to thumb
+                    }
+                }
+                if (copied == null) {
+                    uploadingIds = uploadingIds - id
+                    Toast.makeText(context, "导入失败，请重试", Toast.LENGTH_SHORT).show()
+                    return@launch
                 }
                 DataManager.addPhoto(
                     PhotoEntry(
                         id = id,
-                        url = localUrl,
+                        url = copied.first,
                         caption = if (isVideo) "视频" else "照片",
                         date = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
                         tags = if (isVideo) listOf("视频") else emptyList(),
-                        thumbnailPath = thumbnailPath,
+                        thumbnailPath = copied.second,
                         mediaType = if (isVideo) "video" else "photo"
                     )
                 )
@@ -642,16 +665,11 @@ fun PhotosScreen() {
     LaunchedEffect(Unit) {
         DataManager.mediaUploadEvents.collect { event ->
             uploadingIds = uploadingIds - event.photoId
-            if (!event.success) {
-                uploadErrors = uploadErrors + (event.photoId to event.message)
+            uploadErrors = if (event.success) {
+                uploadErrors - event.photoId
+            } else {
+                uploadErrors + (event.photoId to event.message)
             }
-        }
-    }
-
-    LaunchedEffect(uploadErrors) {
-        if (uploadErrors.isNotEmpty()) {
-            delay(5000)
-            uploadErrors = emptyMap()
         }
     }
 
@@ -790,7 +808,7 @@ fun PhotosScreen() {
                 else -> {
                     LazyVerticalGrid(
                         state = gridState,
-                        columns = GridCells.Adaptive(gridThumbSize.dp),
+                        columns = GridCells.Adaptive(gridCellSize.dp),
                         modifier = Modifier
                             .fillMaxSize()
                             .miuixFadeSlideIn(delayMillis = 80, initialTranslationY = 14f)
@@ -872,6 +890,10 @@ fun PhotosScreen() {
                                                 selectionMode = true
                                                 selectedIds = setOf(photo.id)
                                             }
+                                        },
+                                        onRetryUpload = {
+                                            Toast.makeText(context, "正在重试上传…", Toast.LENGTH_SHORT).show()
+                                            DataManager.retrySyncNow()
                                         }
                                     )
                                 }
@@ -890,6 +912,7 @@ fun PhotosScreen() {
         )
         var zoomScale by remember { mutableFloatStateOf(1f) }
         var zoomOffset by remember { mutableStateOf(Offset.Zero) }
+        var viewerSize by remember { mutableStateOf(IntSize.Zero) }
 
         LaunchedEffect(pagerState.currentPage) {
             zoomScale = 1f
@@ -989,6 +1012,7 @@ fun PhotosScreen() {
                                 contentDescription = photo.caption,
                                 modifier = Modifier
                                     .fillMaxSize()
+                                    .onSizeChanged { viewerSize = it }
                                     .graphicsLayer {
                                         scaleX = zoomScale
                                         scaleY = zoomScale
@@ -1007,13 +1031,15 @@ fun PhotosScreen() {
                                             }
                                         )
                                     }
-                                    .pointerInput(photo.id, zoomScale) {
+                                    .pointerInput(photo.id) {
                                         detectTransformGestures { _, pan, zoom, _ ->
                                             val newScale = (zoomScale * zoom).coerceIn(1f, 5f)
                                             if (newScale > 1f) {
+                                                val maxOffsetX = viewerSize.width * (newScale - 1f) / 2f
+                                                val maxOffsetY = viewerSize.height * (newScale - 1f) / 2f
                                                 zoomOffset = Offset(
-                                                    x = zoomOffset.x + pan.x,
-                                                    y = zoomOffset.y + pan.y
+                                                    x = (zoomOffset.x + pan.x).coerceIn(-maxOffsetX, maxOffsetX),
+                                                    y = (zoomOffset.y + pan.y).coerceIn(-maxOffsetY, maxOffsetY)
                                                 )
                                             } else {
                                                 zoomOffset = Offset.Zero
@@ -1082,8 +1108,7 @@ fun PhotosScreen() {
                                 BabyGlassIconButton(
                                     icon = Icons.Default.Delete,
                                     onClick = {
-                                        DataManager.deletePhoto(currentPhoto.id)
-                                        viewerVisible = false
+                                        viewerDeletePhotoId = currentPhoto.id
                                     },
                                     contentDescription = "删除",
                                     accent = BabyPalette.RoseDeep
@@ -1114,6 +1139,27 @@ fun PhotosScreen() {
             }
         }
     }
+    }
+
+    if (viewerDeletePhotoId != null) {
+        BabyGlassAlertDialog(
+            onDismissRequest = { viewerDeletePhotoId = null },
+            title = { Text("确认删除") },
+            text = { Text("确定要删除这个媒体吗？将同时删除云端副本，此操作不可撤销。") },
+            confirmButton = {
+                BabyDangerButton(
+                    text = "删除",
+                    onClick = {
+                        viewerDeletePhotoId?.let { DataManager.deletePhoto(it) }
+                        viewerDeletePhotoId = null
+                        viewerVisible = false
+                    }
+                )
+            },
+            dismissButton = {
+                BabySecondaryButton(text = "取消", onClick = { viewerDeletePhotoId = null })
+            }
+        )
     }
 
     if (editDialog) {

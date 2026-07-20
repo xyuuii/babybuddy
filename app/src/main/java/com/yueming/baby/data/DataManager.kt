@@ -1681,9 +1681,16 @@ object DataManager {
         }
     }
 
-    fun updateRecord(id: String, updates: (TimelineRecord) -> TimelineRecord) {
-        _timeline.value = _timeline.value.map { if (it.id == id) updates(it) else it }.toMutableList()
+    fun updateRecord(record: TimelineRecord) {
+        val r = record.withDefaultBabyId(_activeBaby.value.id)
+        // In-place update: keep id and list position
+        _timeline.value = _timeline.value.map { if (it.id == r.id) r else it }.toMutableList()
+        // Rebuild photo-wall entries for this record (same end state as delete + re-add)
+        _photos.value = _photos.value.filter { it.timelineRecordId != r.id }.toMutableList()
         saveTimeline()
+        savePhotos()
+        // Sync attached photos/videos to photo wall
+        syncRecordMediaToPhotos(r)
     }
 
     fun deleteRecord(id: String) {
@@ -2215,7 +2222,7 @@ object DataManager {
         val profile = activeAIProfile
         if (profile == null) {
             _chatMessages.value = (_chatMessages.value + ChatMessage(
-                id = "msg-${System.currentTimeMillis()}",
+                id = "msg-${UUID.randomUUID()}",
                 role = "assistant",
                 content = "AI 助手尚未激活，请在顶部下拉菜单中选择一个 AI Profile。",
                 timestamp = System.currentTimeMillis()
@@ -2253,7 +2260,7 @@ object DataManager {
             "stream" to true
         )
 
-        val aiMsgId = "msg-${System.currentTimeMillis()}"
+        val aiMsgId = "msg-${UUID.randomUUID()}"
         _chatMessages.value = (_chatMessages.value + ChatMessage(
             id = aiMsgId, role = "assistant", content = "", timestamp = System.currentTimeMillis()
         )).toMutableList()

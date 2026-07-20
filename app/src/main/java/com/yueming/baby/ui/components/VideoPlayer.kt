@@ -1,6 +1,7 @@
 package com.yueming.baby.ui.components
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -10,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
@@ -29,6 +31,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -68,8 +73,16 @@ fun VideoPlayer(
         }
     }
 
-    DisposableEffect(filePath) {
+    val lifecycleOwner = context.findLifecycleOwner()
+    DisposableEffect(exoPlayer, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                exoPlayer.pause()
+            }
+        }
+        lifecycleOwner?.lifecycle?.addObserver(observer)
         onDispose {
+            lifecycleOwner?.lifecycle?.removeObserver(observer)
             exoPlayer.release()
         }
     }
@@ -159,6 +172,7 @@ fun VideoPlayer(
                 onClick = onClose,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
+                    .statusBarsPadding()
                     .size(48.dp)
             ) {
                 Icon(
@@ -208,4 +222,10 @@ fun VideoPlayerDialog(videoPath: String, onDismiss: () -> Unit) {
             modifier = Modifier.fillMaxSize()
         )
     }
+}
+
+private tailrec fun Context.findLifecycleOwner(): LifecycleOwner? = when {
+    this is LifecycleOwner -> this
+    this is ContextWrapper -> baseContext.findLifecycleOwner()
+    else -> null
 }

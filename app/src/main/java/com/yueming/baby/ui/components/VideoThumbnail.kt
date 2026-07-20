@@ -18,10 +18,10 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,12 +78,6 @@ fun VideoThumbnail(
     val bitmap = thumbnail.bitmap
     val durationMs = thumbnail.durationMs
 
-    DisposableEffect(bitmap) {
-        onDispose {
-            bitmap?.recycle()
-        }
-    }
-
     val durationText = if (durationMs > 0) {
         val totalSeconds = durationMs / 1000
         "${totalSeconds / 60}:${(totalSeconds % 60).toString().padStart(2, '0')}"
@@ -99,9 +93,10 @@ fun VideoThumbnail(
             )
     ) {
         if (bitmap != null) {
+            val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
             Image(
-                bitmap = bitmap.asImageBitmap(),
-                contentDescription = "video thumbnail",
+                bitmap = imageBitmap,
+                contentDescription = "视频缩略图",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = contentScale
             )
@@ -112,7 +107,7 @@ fun VideoThumbnail(
             ) {
                 Icon(
                     Icons.Default.Videocam,
-                    contentDescription = "video",
+                    contentDescription = "视频",
                     tint = Color.White.copy(alpha = 0.6f),
                     modifier = Modifier.size(32.dp)
                 )
@@ -142,7 +137,7 @@ fun VideoThumbnail(
         // Play overlay icon at center
         Icon(
             Icons.Default.PlayArrow,
-            contentDescription = "play",
+            contentDescription = "播放",
             tint = Color.White.copy(alpha = 0.8f),
             modifier = Modifier
                 .align(Alignment.Center)

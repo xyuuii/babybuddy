@@ -23,8 +23,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -33,6 +35,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -45,6 +48,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -360,7 +364,7 @@ fun BabyGlassIconButton(
 
     BabyGlassSurface(
         modifier = modifier
-            .size(44.dp)
+            .size(48.dp)
             .motionCardPress(interactionSource = interactionSource, enabled = enabled, pressedScale = 0.94f)
             .clip(CircleShape)
             .clickable(
@@ -390,7 +394,7 @@ fun BabyGlassChip(
     val interactionSource = remember { MutableInteractionSource() }
     val labelColor by animateColorAsState(
         targetValue = when {
-            selected -> accent
+            selected -> MaterialTheme.colorScheme.onSurface
             enabled -> MaterialTheme.colorScheme.onSurface
             else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
         },
@@ -426,6 +430,7 @@ fun BabyGlassChip(
     if (selected) {
         BabyGlassSurface(
             modifier = modifier
+                .minimumInteractiveComponentSize()
                 .heightIn(min = 40.dp)
                 .motionCardPress(interactionSource = interactionSource, enabled = enabled, pressedScale = 0.96f)
                 .clip(RoundedCornerShape(999.dp))
@@ -438,6 +443,7 @@ fun BabyGlassChip(
     } else {
         Surface(
             modifier = modifier
+                .minimumInteractiveComponentSize()
                 .heightIn(min = 40.dp)
                 .motionCardPress(interactionSource = interactionSource, enabled = enabled, pressedScale = 0.96f)
                 .clip(RoundedCornerShape(999.dp))
@@ -477,11 +483,13 @@ fun BabyGlassSegmentedControl(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
+                        .minimumInteractiveComponentSize()
                         .heightIn(min = 38.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .clickable { onSelected(index) },
                     shape = RoundedCornerShape(999.dp),
                     color = if (selected) MaterialTheme.colorScheme.surface.copy(alpha = 0.62f) else Color.Transparent,
+                    border = if (selected) BorderStroke(0.7.dp, accent.copy(alpha = 0.30f)) else null,
                     tonalElevation = 0.dp,
                     shadowElevation = 0.dp
                 ) {
@@ -491,7 +499,7 @@ fun BabyGlassSegmentedControl(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -571,30 +579,42 @@ fun BabySwitch(
         animationSpec = BabyMotion.cardShapeSpring(),
         label = "babySwitchThumb"
     )
-    Surface(
+    Box(
         modifier = modifier
-            .width(54.dp)
-            .height(32.dp)
+            .sizeIn(minHeight = 48.dp)
             .clip(RoundedCornerShape(999.dp))
-            .clickable(enabled = enabled) { onCheckedChange(!checked) },
-        shape = RoundedCornerShape(999.dp),
-        color = trackColor,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-        border = BorderStroke(
-            0.7.dp,
-            if (checked) Color.White.copy(alpha = 0.34f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
-        )
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            ),
+        contentAlignment = Alignment.Center
     ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-            Surface(
-                modifier = Modifier
-                    .offset(x = thumbOffset)
-                    .size(28.dp),
-                shape = CircleShape,
-                color = Color.White,
-                shadowElevation = 2.dp
-            ) {}
+        Surface(
+            modifier = Modifier
+                .width(54.dp)
+                .height(32.dp)
+                .clip(RoundedCornerShape(999.dp)),
+            shape = RoundedCornerShape(999.dp),
+            color = trackColor,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            border = BorderStroke(
+                0.7.dp,
+                if (checked) Color.White.copy(alpha = 0.34f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+            )
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                Surface(
+                    modifier = Modifier
+                        .offset(x = thumbOffset)
+                        .size(28.dp),
+                    shape = CircleShape,
+                    color = Color.White,
+                    shadowElevation = 2.dp
+                ) {}
+            }
         }
     }
 }

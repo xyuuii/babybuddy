@@ -20,6 +20,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+private val ORDERED_LIST_MARKER_REGEX = Regex("^\\d+\\.\\s")
+private val ORDERED_LIST_NUMBER_REGEX = Regex("^(\\d+\\.)\\s")
+private val DASH_RULE_REGEX = Regex("^-{3,}$")
+private val STAR_RULE_REGEX = Regex("^\\*{3,}$")
+
 @Composable
 fun MarkdownText(
     markdown: String,
@@ -28,8 +33,7 @@ fun MarkdownText(
     codeBackgroundColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
 ) {
     val textColor = style.color ?: Color.Unspecified
-    val lines = markdown.split("\n")
-    val isInCodeBlock = { s: String -> s.trimStart().startsWith("```") }
+    val lines = remember(markdown) { markdown.split("\n") }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         var i = 0
@@ -87,8 +91,8 @@ fun MarkdownText(
                     i++
                 }
                 // Ordered list
-                Regex("^\\d+\\.\\s").find(trimmed) != null -> {
-                    val match = Regex("^(\\d+\\.)\\s").find(trimmed)!!
+                ORDERED_LIST_MARKER_REGEX.find(trimmed) != null -> {
+                    val match = ORDERED_LIST_NUMBER_REGEX.find(trimmed)!!
                     val num = match.groupValues[1]
                     Row(Modifier.padding(start = 8.dp)) {
                         Text("$num  ", style = style, color = textColor)
@@ -97,7 +101,7 @@ fun MarkdownText(
                     i++
                 }
                 // Horizontal rule
-                trimmed.matches(Regex("^-{3,}$")) || trimmed.matches(Regex("^\\*{3,}$")) -> {
+                trimmed.matches(DASH_RULE_REGEX) || trimmed.matches(STAR_RULE_REGEX) -> {
                     Box(
                         Modifier.fillMaxWidth().height(1.dp).padding(vertical = 4.dp)
                             .background(textColor.copy(alpha = 0.15f))
@@ -357,17 +361,20 @@ private fun buildMarkdownAnnotatedString(
                     append(text[i]); i++
                 }
             }
-            // Link [text](url) — render text part only
+            // Link [text](url) — clickable, opened via the platform URI handler
             text.startsWith("[", i) -> {
                 val closeBracket = text.indexOf("](", i)
                 val closeParen = if (closeBracket >= 0) text.indexOf(")", closeBracket) else -1
                 if (closeBracket >= 0 && closeParen >= 0) {
                     val linkText = text.substring(i + 1, closeBracket)
-                    withStyle(SpanStyle(
-                        color = Color(0xFF42A5F5),
-                        textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline
-                    )) {
-                        append(linkText)
+                    val linkUrl = text.substring(closeBracket + 2, closeParen)
+                    withLink(LinkAnnotation.Url(linkUrl)) {
+                        withStyle(SpanStyle(
+                            color = Color(0xFF42A5F5),
+                            textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline
+                        )) {
+                            append(linkText)
+                        }
                     }
                     i = closeParen + 1
                 } else {
