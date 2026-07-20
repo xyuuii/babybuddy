@@ -36,6 +36,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import com.yueming.baby.data.*
 import com.yueming.baby.ui.components.BabyGlassAlertDialog
+import com.yueming.baby.ui.components.BabyDangerButton
 import com.yueming.baby.ui.components.BabyGlassChip
 import com.yueming.baby.ui.components.BabyGlassIconButton
 import com.yueming.baby.ui.components.BabyGlassTextField
@@ -236,6 +237,16 @@ fun VaccineScreen(onDismiss: () -> Unit) {
                     val isDone = status != null
                     val isOverdue = !isDone && vaccine.scheduledAgeMonths <= ageMonths
                     val isUpcoming = !isDone && vaccine.scheduledAgeMonths > ageMonths
+                    val statusColor = when {
+                        isDone -> MaterialTheme.colorScheme.primary
+                        isOverdue -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    val statusOnColor = when {
+                        isDone -> MaterialTheme.colorScheme.onPrimary
+                        isOverdue -> MaterialTheme.colorScheme.onError
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                     val interactionSource = remember(vaccine.id) { MutableInteractionSource() }
                     val pressed by interactionSource.collectIsPressedAsState()
                     val cardCorner by animateDpAsState(
@@ -245,8 +256,7 @@ fun VaccineScreen(onDismiss: () -> Unit) {
                     )
                     val containerColor by animateColorAsState(
                         targetValue = when {
-                            isDone -> Color(0xFFE8F5E9)
-                            isOverdue -> Color(0xFFFFF3E0)
+                            isDone || isOverdue -> statusColor.copy(alpha = 0.12f)
                             else -> MaterialTheme.colorScheme.surface.copy(alpha = if (pressed) 1f else 0.96f)
                         },
                         animationSpec = tween(durationMillis = 180, easing = BabyMotion.fadeThroughEase),
@@ -279,11 +289,10 @@ fun VaccineScreen(onDismiss: () -> Unit) {
                         ) {
                             // Status indicator
                             Box(
-                                Modifier.size(36.dp).clip(CircleShape)
+                                Modifier.defaultMinSize(minWidth = 36.dp, minHeight = 36.dp).clip(CircleShape)
                                     .background(
                                         when {
-                                            isDone -> Color(0xFF4CAF50)
-                                            isOverdue -> Color(0xFFFFA726)
+                                            isDone || isOverdue -> statusColor
                                             else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f)
                                         }
                                     ),
@@ -298,8 +307,8 @@ fun VaccineScreen(onDismiss: () -> Unit) {
                                     label = "vaccineStatus"
                                 ) { state ->
                                     when (state) {
-                                        "done" -> Icon(Icons.Default.Check, null, Modifier.size(20.dp), tint = Color.White)
-                                        "overdue" -> Text("!", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                        "done" -> Icon(Icons.Default.Check, null, Modifier.size(20.dp), tint = statusOnColor)
+                                        "overdue" -> Text("!", color = statusOnColor, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                         else -> Text("${vaccine.scheduledAgeMonths}", fontSize = 11.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
@@ -318,7 +327,7 @@ fun VaccineScreen(onDismiss: () -> Unit) {
                                         Surface(shape = RoundedCornerShape(4.dp),
                                             color = Color(0xFF7C4DFF).copy(alpha = 0.1f)) {
                                             Text("自费", modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                                                fontSize = 9.sp, color = Color(0xFF7C4DFF))
+                                                fontSize = 11.sp, color = Color(0xFF7C4DFF))
                                         }
                                     }
                                 }
@@ -326,16 +335,16 @@ fun VaccineScreen(onDismiss: () -> Unit) {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (isDone) {
                                     Text("已接种: ${status?.administeredDate ?: ""}",
-                                        fontSize = 11.sp, color = Color(0xFF4CAF50),
+                                        fontSize = 11.sp, color = statusColor,
                                         fontWeight = FontWeight.Medium)
                                 } else if (isOverdue) {
-                                    Text("建议接种", fontSize = 11.sp, color = Color(0xFFFFA726))
+                                    Text("建议接种", fontSize = 11.sp, color = statusColor)
                                 }
                             }
 
                             if (isDone) {
                                 Icon(Icons.Default.CheckCircle, null, Modifier.size(20.dp),
-                                    tint = Color(0xFF4CAF50))
+                                    tint = statusColor)
                             } else {
                                 Icon(Icons.Default.ChevronRight, null, Modifier.size(20.dp),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f))
@@ -351,6 +360,9 @@ fun VaccineScreen(onDismiss: () -> Unit) {
 
     // Mark as done dialog
     markDialogVaccine?.let { vaccine ->
+        val parsedMarkDate = runCatching { LocalDate.parse(markDate.trim()) }.getOrNull()
+        val markDateFuture = parsedMarkDate != null && parsedMarkDate.isAfter(LocalDate.now())
+        val markDateInvalid = markDate.isNotBlank() && (parsedMarkDate == null || markDateFuture)
         BabyGlassAlertDialog(
             onDismissRequest = { markDialogVaccine = null },
             title = {
@@ -369,6 +381,13 @@ fun VaccineScreen(onDismiss: () -> Unit) {
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
+                    if (markDateInvalid) {
+                        Text(
+                            if (markDateFuture) "接种日期不能晚于今天" else "日期格式不正确，应为 YYYY-MM-DD",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                     BabyGlassTextField(
                         value = markBatch,
                         onValueChange = { markBatch = it },
@@ -382,9 +401,10 @@ fun VaccineScreen(onDismiss: () -> Unit) {
                 BabyPrimaryButton(
                     text = "标记已接种",
                     onClick = {
-                        DataManager.markVaccineDone(vaccine.id, markDate, markBatch)
+                        DataManager.markVaccineDone(vaccine.id, markDate.trim(), markBatch)
                         markDialogVaccine = null
-                    }
+                    },
+                    enabled = parsedMarkDate != null && !markDateFuture
                 )
             },
             dismissButton = {
@@ -400,7 +420,7 @@ fun VaccineScreen(onDismiss: () -> Unit) {
             title = { Text("撤销接种记录") },
             text = { Text("确定要撤销「${vaccine.name} 第${vaccine.doseNumber}剂」的接种记录吗？") },
             confirmButton = {
-                BabyPrimaryButton(
+                BabyDangerButton(
                     text = "撤销",
                     onClick = {
                         DataManager.undoVaccine(vaccine.id)

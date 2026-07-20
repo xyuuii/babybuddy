@@ -97,13 +97,15 @@ fun FeedingScreen(onDismiss: () -> Unit) {
             }.toSortedMap(compareByDescending { it })
     }
 
-    val feedingTypeInfo = mapOf(
-        "breast" to FeedingTypeInfo("母乳", Icons.Outlined.FavoriteBorder, Color(0xFFF8C8D8), "分钟"),
-        "formula" to FeedingTypeInfo("配方奶", Icons.Default.Fastfood, Color(0xFFA5D8DD), "ml"),
-        "supplement" to FeedingTypeInfo("辅食", Icons.Default.Fastfood, Color(0xFFF6BA6D), ""),
-        "water" to FeedingTypeInfo("喝水", Icons.Default.Fastfood, Color(0xFFBBDEFB), "ml"),
-        "snack" to FeedingTypeInfo("零食", Icons.Default.Star, Color(0xFFFDE68A), "")
-    )
+    val feedingTypeInfo = remember {
+        mapOf(
+            "breast" to FeedingTypeInfo("母乳", Icons.Outlined.FavoriteBorder, Color(0xFFF8C8D8), "分钟"),
+            "formula" to FeedingTypeInfo("配方奶", Icons.Default.Fastfood, Color(0xFFA5D8DD), "ml"),
+            "supplement" to FeedingTypeInfo("辅食", Icons.Default.Restaurant, Color(0xFFF6BA6D), ""),
+            "water" to FeedingTypeInfo("喝水", Icons.Default.WaterDrop, Color(0xFFBBDEFB), "ml"),
+            "snack" to FeedingTypeInfo("零食", Icons.Default.Cookie, Color(0xFFFDE68A), "")
+        )
+    }
 
     Column(modifier = Modifier.fillMaxSize().babyPageBackground()) {
         // Status bar background fill — extends into transparent status bar area
@@ -472,7 +474,7 @@ private fun FeedingRecordItem(
             Text(timeStr, fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
             Spacer(Modifier.width(8.dp))
-            IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
+            IconButton(onClick = onDelete, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                 Icon(Icons.Outlined.Delete, null, Modifier.size(16.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
             }
