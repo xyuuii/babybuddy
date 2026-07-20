@@ -21,6 +21,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,7 +67,6 @@ import com.yueming.baby.ui.components.BabyGlassRole
 import com.yueming.baby.ui.components.BabyGlassSurface
 import com.yueming.baby.ui.components.LocalBabyBottomBarClearance
 import com.yueming.baby.ui.components.LocalBabyStatusBarClearance
-import com.yueming.baby.ui.components.BabyPalette
 import com.yueming.baby.ui.components.babyFloatingGlassBackdropSource
 import com.yueming.baby.ui.components.liquid.DampedDragAnimation
 import com.yueming.baby.ui.components.liquid.InnerShadow
@@ -76,7 +76,6 @@ import com.yueming.baby.ui.components.liquid.lens
 import com.yueming.baby.ui.components.liquid.rememberCombinedBackdrop
 import com.yueming.baby.ui.components.liquid.vibrancy
 import com.yueming.baby.ui.motion.BabyMotion
-import com.yueming.baby.ui.motion.motionPressable
 import com.yueming.baby.ui.screens.*
 import com.yueming.baby.ui.theme.YueMingTheme
 import com.yueming.baby.ui.theme.ThemeMode
@@ -93,10 +92,12 @@ import top.yukonga.miuix.kmp.blur.highlight.LightSource
 import top.yukonga.miuix.kmp.blur.isRenderEffectSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.blur.sensor.DeviceTilt
 import top.yukonga.miuix.kmp.blur.sensor.rememberDeviceTilt
 import java.io.StringWriter
 import java.io.PrintWriter
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -109,19 +110,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         applyDeviceOrientationPolicy()
 
-        // Capture all crashes
-        Thread.setDefaultUncaughtExceptionHandler { _, throwable ->
+        // Capture all crashes, then forward to the previous handler so system crash reporting still works
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             val sw = StringWriter()
             throwable.printStackTrace(PrintWriter(sw))
             val msg = "Crash: ${throwable.message}\n${sw.toString().take(500)}"
             android.util.Log.e("YueMingCrash", msg)
-            // Show toast on main thread
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                Toast.makeText(this@MainActivity, "崩溃: ${throwable.message?.take(100)}", Toast.LENGTH_LONG).show()
+            if (previousHandler != null) {
+                previousHandler.uncaughtException(thread, throwable)
+            } else {
+                android.os.Process.killProcess(android.os.Process.myPid())
+                System.exit(1)
             }
-            // Terminate
-            android.os.Process.killProcess(android.os.Process.myPid())
-            System.exit(1)
         }
 
         try {
@@ -347,10 +348,10 @@ private const val BabyLiquidGravityThresholdSq = 0.01f
 @Composable
 private fun rememberGravityRotatedHighlight(
     base: Highlight,
+    tilt: DeviceTilt,
     extraDegrees: Float = 0f
 ): Highlight {
     val baseStyle = base.style as BloomStroke
-    val tilt by rememberDeviceTilt()
     val rotatedPrimary = remember(tilt, baseStyle.primaryLight, extraDegrees) {
         val basePrimary = baseStyle.primaryLight
         val gravityX = tilt.gravityX
@@ -391,7 +392,7 @@ private fun BabyLiquidBottomBar(
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val pillShape = remember { CircleShape }
     val accentColor = MaterialTheme.colorScheme.primary
-    val baseContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDark) 0.80f else 0.66f)
+    val baseContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f)
     val containerColor = if (isDark) {
         Color(0xFF1C1C1E).copy(alpha = 0.30f)
     } else {
@@ -502,8 +503,29 @@ private fun BabyLiquidBottomBar(
             }
         )
     }
-    val baseHighlight = rememberGravityRotatedHighlight(BabyLiquidIndicatorSpecular, extraDegrees = -45f)
-    val pillHighlight = rememberGravityRotatedHighlight(BabyLiquidIndicatorSpecular, extraDegrees = 90f)
+    val rawTilt by rememberDeviceTilt()
+    // Share one sensor subscription and quantize the gravity direction to 5-degree
+    // steps, so small movements no longer trigger recomposition of the whole bar.
+    val tilt by remember {
+        derivedStateOf {
+            val gravityX = rawTilt.gravityX
+            val gravityY = rawTilt.gravityY
+            val magnitudeSq = gravityX * gravityX + gravityY * gravityY
+            if (magnitudeSq > BabyLiquidGravityThresholdSq) {
+                val step = 5.0 * PI / 180.0
+                val angle = atan2(gravityY.toDouble(), gravityX.toDouble())
+                val quantized = (angle / step).roundToInt() * step
+                DeviceTilt.Zero.copy(
+                    gravityX = cos(quantized).toFloat(),
+                    gravityY = sin(quantized).toFloat()
+                )
+            } else {
+                DeviceTilt.Zero
+            }
+        }
+    }
+    val baseHighlight = rememberGravityRotatedHighlight(BabyLiquidIndicatorSpecular, tilt, extraDegrees = -45f)
+    val pillHighlight = rememberGravityRotatedHighlight(BabyLiquidIndicatorSpecular, tilt, extraDegrees = 90f)
     val combinedBackdrop = if (backdrop != null && tabsBackdrop != null) {
         rememberCombinedBackdrop(backdrop, tabsBackdrop)
     } else {
@@ -558,6 +580,7 @@ private fun BabyLiquidBottomBar(
                         indication = null,
                         onClick = {}
                     )
+                    .clearAndSetSemantics {}
                     .then(
                         if (isBlurActive) {
                             Modifier.drawBackdrop(
@@ -776,7 +799,8 @@ private fun RowScope.YueMingNavigationBarItem(
             .clip(CircleShape)
             .then(
                 if (enabled) {
-                    Modifier.clickable(
+                    Modifier.selectable(
+                        selected = selected,
                         interactionSource = interactionSource,
                         indication = null,
                         role = Role.Tab,
@@ -810,7 +834,7 @@ private fun RowScope.YueMingNavigationBarItem(
         ) {
             Icon(
                 imageVector = if (selected) screen.selectedIcon else screen.unselectedIcon,
-                contentDescription = screen.title,
+                contentDescription = null,
                 tint = itemColor,
                 modifier = Modifier
                     .size(21.dp)
@@ -890,8 +914,9 @@ fun BabySwitcher(
 
     Row(
         modifier = Modifier
-            .clickable { expanded = true }
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(28.dp))
+            .clickable { expanded = true }
             .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.5f))
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
