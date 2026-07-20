@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
@@ -240,22 +241,30 @@ fun BabyGlassSearchBar(
             ) {
                 val interactionSource = remember { MutableInteractionSource() }
                 Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .motionCardPress(interactionSource, pressedScale = 0.92f)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.52f))
-                        .clickable(interactionSource = interactionSource, indication = null) {
-                            onValueChange("")
-                        },
+                    modifier = Modifier.size(26.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        Icons.Default.Close,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Box(
+                        modifier = Modifier
+                            .requiredSize(48.dp)
+                            .motionCardPress(interactionSource, pressedScale = 0.92f)
+                            .clickable(interactionSource = interactionSource, indication = null) {
+                                onValueChange("")
+                            }
+                            .padding(11.dp)
+                            .background(
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.52f),
+                                CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "清除",
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
