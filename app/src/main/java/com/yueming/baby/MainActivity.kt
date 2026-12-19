@@ -2,6 +2,7 @@ package com.yueming.baby
 
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -88,7 +89,6 @@ import top.yukonga.miuix.kmp.blur.highlight.BloomStroke
 import top.yukonga.miuix.kmp.blur.highlight.Highlight
 import top.yukonga.miuix.kmp.blur.highlight.LightPosition
 import top.yukonga.miuix.kmp.blur.highlight.LightSource
-import top.yukonga.miuix.kmp.blur.isRenderEffectSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.sensor.DeviceTilt
@@ -396,7 +396,7 @@ private fun BabyLiquidBottomBar(
     } else {
         Color.White.copy(alpha = 0.18f)
     }
-    val isBlurActive = backdrop != null && isRenderEffectSupported()
+    val isBlurActive = backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2
     val tabsBackdrop = if (isBlurActive) rememberLayerBackdrop() else null
     val density = LocalDensity.current
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr

@@ -27,17 +27,20 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop as AlgBackdrop
+import com.kyant.backdrop.BackdropEffectScope
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.colorControls
-import com.kyant.backdrop.effects.exposureAdjustment
+import com.kyant.backdrop.effects.colorFilter
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight as AlgHighlight
@@ -45,10 +48,18 @@ import com.kyant.backdrop.shadow.InnerShadow as AlgInnerShadow
 import com.kyant.backdrop.shadow.Shadow as AlgShadow
 import top.yukonga.miuix.kmp.blur.Backdrop as MiuixBackdrop
 import com.yueming.baby.ui.motion.motionCardPress
+import kotlin.math.pow
 
 val LocalBabyLiquidBackdrop = staticCompositionLocalOf<AlgBackdrop?> { null }
 val LocalBabyLegacyBackdrop = staticCompositionLocalOf<MiuixBackdrop?> { null }
 val LocalBabyBackdropSuppressed = staticCompositionLocalOf { false }
+
+// Backdrop 2 removed the exposure helper. Keep 1.0.6's RGB gain and preserve alpha.
+private fun BackdropEffectScope.exposureAdjustment(exposure: Float) {
+    val gain = 2f.pow(exposure / 2.2f)
+    val matrix = ColorMatrix().apply { setToScale(gain, gain, gain, 1f) }
+    colorFilter(ColorFilter.colorMatrix(matrix))
+}
 
 private fun isRealBackdropUnsafeDevice(): Boolean {
     val brand = Build.BRAND.orEmpty()
