@@ -65,9 +65,7 @@ import com.yueming.baby.ui.components.babyPageBackground
 import com.yueming.baby.ui.motion.BabyMotion
 import com.yueming.baby.ui.motion.MotionAnimatedContent
 import com.yueming.baby.ui.motion.motionCardPress
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -786,10 +784,8 @@ private fun BabyInfoSheet(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val localPath = withContext(Dispatchers.IO) {
-                    DataManager.copyPhotoToInternalStorage(uri)
-                }
-                form = form.copy(avatar = localPath ?: uri.toString())
+                val localPath = context.importPickedMedia(uri) ?: return@launch
+                form = form.copy(avatar = localPath)
             }
         }
     }

@@ -18,6 +18,14 @@ interface PhotoDao {
     @Query("SELECT * FROM photos WHERE id = :id")
     suspend fun getById(id: String): PhotoEntity?
 
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM photos WHERE id != :id AND (
+            url IN (:paths) OR remoteUrl IN (:paths) OR remotePath IN (:paths) OR
+            localOriginalPath IN (:paths) OR localThumbPath IN (:paths) OR localPreviewPath IN (:paths)
+        ))
+    """)
+    suspend fun otherPhotoUsesFile(id: String, paths: List<String>): Boolean
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(photo: PhotoEntity)
 
@@ -26,6 +34,9 @@ interface PhotoDao {
 
     @Query("DELETE FROM photos WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM photos WHERE id = :id AND babyId = :babyId AND timelineRecordId = :recordId")
+    suspend fun deleteLinkedPhoto(id: String, babyId: String, recordId: String)
 
     @Query("DELETE FROM photos WHERE timelineRecordId = :recordId")
     suspend fun deleteByRecordId(recordId: String)

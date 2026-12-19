@@ -67,7 +67,6 @@ import com.yueming.baby.ui.components.BabyGlassRole
 import com.yueming.baby.ui.components.BabyGlassSurface
 import com.yueming.baby.ui.components.LocalBabyBottomBarClearance
 import com.yueming.baby.ui.components.LocalBabyStatusBarClearance
-import com.yueming.baby.ui.components.babyFloatingGlassBackdropSource
 import com.yueming.baby.ui.components.liquid.DampedDragAnimation
 import com.yueming.baby.ui.components.liquid.InnerShadow
 import com.yueming.baby.ui.components.liquid.InteractiveHighlight
@@ -240,7 +239,6 @@ fun YueMingApp() {
                 modifier = Modifier
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background)
-                    .babyFloatingGlassBackdropSource()
                     .layerBackdrop(legacyBackdrop),
                 enterTransition = {
                     val direction = screenTransitionDirection(

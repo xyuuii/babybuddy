@@ -1,14 +1,41 @@
 package com.yueming.baby.ui.components
 
+import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.media.ThumbnailUtils
 import android.net.Uri
-import android.provider.MediaStore
+import android.os.Build
+import android.util.Size
+import androidx.core.graphics.scale
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.roundToInt
+
+internal fun videoThumbnailSize(width: Int, height: Int, maxEdge: Int): Pair<Int, Int> {
+    val scale = minOf(1.0, maxEdge.toDouble() / maxOf(width, height))
+    return (width * scale).roundToInt().coerceAtLeast(1) to
+        (height * scale).roundToInt().coerceAtLeast(1)
+}
+
+internal fun MediaMetadataRetriever.thumbnailFrame(maxEdge: Int): Bitmap? {
+    val option = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+        return getScaledFrameAtTime(-1L, option, maxEdge, maxEdge)
+    }
+
+    // API 26 only returns a full frame. Keep the aspect ratio and release the source.
+    val frame = getFrameAtTime(-1L, option) ?: return null
+    val (width, height) = videoThumbnailSize(frame.width, frame.height, maxEdge)
+    if (width == frame.width && height == frame.height) return frame
+    return try {
+        frame.scale(width, height, filter = true)
+    } finally {
+        frame.recycle()
+    }
+}
 
 /**
  * Generates and caches local thumbnails for grid display.
@@ -24,9 +51,6 @@ object ThumbnailManager {
             val thumbDir = File(context.filesDir, "thumbnails")
             if (!thumbDir.exists()) thumbDir.mkdirs()
 
-            val thumbFile = File(thumbDir, "thumb_${sourceUri.hashCode().toUInt()}.jpg")
-            if (thumbFile.exists()) return thumbFile.absolutePath
-
             val bitmap: Bitmap? = if (isVideo) {
                 generateVideoThumbnail(context, sourceUri)
             } else {
@@ -34,14 +58,16 @@ object ThumbnailManager {
             }
 
             bitmap?.let { bmp ->
-                val scaled = ThumbnailUtils.extractThumbnail(bmp, THUMB_MAX_SIZE, THUMB_MAX_SIZE,
-                    ThumbnailUtils.OPTIONS_RECYCLE_INPUT)
-                FileOutputStream(thumbFile).use { out ->
-                    scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+                val scaled = if (isVideo) bmp else ThumbnailUtils.extractThumbnail(
+                    bmp, THUMB_MAX_SIZE, THUMB_MAX_SIZE, ThumbnailUtils.OPTIONS_RECYCLE_INPUT
+                )
+                try {
+                    saveImportThumbnail(thumbDir) { out ->
+                        scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+                    }
+                } finally {
+                    scaled.recycle()
                 }
-                scaled.recycle()
-                if (bmp != scaled) bmp.recycle()
-                thumbFile.absolutePath
             }
         } catch (e: Exception) {
             android.util.Log.e("ThumbnailManager", "Failed to generate thumbnail", e)
@@ -50,43 +76,56 @@ object ThumbnailManager {
     }
 
     private fun generateImageThumbnail(context: Context, uri: Uri): Bitmap? {
+        val resolver = context.contentResolver
+        val bitmap = try {
+            decodeSampledImage { options ->
+                resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            }
+        } catch (_: SecurityException) {
+            return null
+        } catch (_: Exception) {
+            null
+        }
+        if (bitmap != null) return bitmap
         return try {
-            val opts = BitmapFactory.Options().apply {
-                inJustDecodeBounds = true
-            }
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, opts)
-            }
-
-            opts.inSampleSize = calculateInSampleSize(opts.outWidth, opts.outHeight, THUMB_MAX_SIZE)
-            opts.inJustDecodeBounds = false
-
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, opts)
-            }
-        } catch (e: Exception) {
-            // Fallback: try ContentResolver.loadThumbnail (API 29+)
-            try {
-                val size = android.util.Size(THUMB_MAX_SIZE, THUMB_MAX_SIZE)
-                context.contentResolver.loadThumbnail(uri, size, null)
-            } catch (_: Exception) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                resolver.loadThumbnail(uri, Size(THUMB_MAX_SIZE, THUMB_MAX_SIZE), null)
+            } else if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
+                // A virtual document may offer an image stream even when the original cannot be opened.
+                decodeSampledImage { options ->
+                    resolver.openTypedAssetFileDescriptor(uri, "image/*", null)?.use { descriptor ->
+                        descriptor.createInputStream().use { BitmapFactory.decodeStream(it, null, options) }
+                    }
+                }
+            } else {
                 null
             }
+        } catch (_: Exception) {
+            null
         }
     }
 
+    private inline fun decodeSampledImage(decode: (BitmapFactory.Options) -> Bitmap?): Bitmap? {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        decode(options)
+        if (options.outWidth <= 0 || options.outHeight <= 0) return null
+        options.inSampleSize = calculateInSampleSize(options.outWidth, options.outHeight, THUMB_MAX_SIZE)
+        options.inJustDecodeBounds = false
+        return decode(options)
+    }
+
     private fun generateVideoThumbnail(context: Context, uri: Uri): Bitmap? {
+        val retriever = MediaMetadataRetriever()
         return try {
-            val retriever = MediaMetadataRetriever()
             when (uri.scheme) {
                 "content", "android.resource" -> retriever.setDataSource(context, uri)
                 else -> retriever.setDataSource(uri.toString())
             }
-            val bitmap = retriever.frameAtTime
-            retriever.release()
-            bitmap
-        } catch (e: Exception) {
+            retriever.thumbnailFrame(THUMB_MAX_SIZE)
+        } catch (_: Exception) {
             null
+        } finally {
+            runCatching { retriever.release() }
         }
     }
 

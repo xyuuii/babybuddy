@@ -90,13 +90,11 @@ import com.yueming.baby.ui.motion.miuixCardPressable
 import com.yueming.baby.ui.motion.miuixFadeSlideIn
 import com.yueming.baby.ui.motion.miuixPressable
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.util.UUID
 
@@ -318,10 +316,8 @@ fun DashboardScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val localPath = withContext(Dispatchers.IO) {
-                    DataManager.copyPhotoToInternalStorage(uri)
-                }
-                DataManager.updateBabyInfo(babyInfo.copy(avatar = localPath ?: uri.toString()))
+                val localPath = context.importPickedMedia(uri) ?: return@launch
+                DataManager.updateBabyInfo(babyInfo.copy(avatar = localPath))
             }
         }
     }
@@ -2052,10 +2048,8 @@ private fun GrowthEntrySheet(
     ) { uri ->
         if (uri != null && selectedPhotos.size < 4) {
             scope.launch {
-                val localPath = withContext(Dispatchers.IO) {
-                    DataManager.copyPhotoToInternalStorage(uri)
-                }
-                selectedPhotos = selectedPhotos + (localPath ?: uri.toString())
+                val localPath = context.importPickedMedia(uri) ?: return@launch
+                selectedPhotos = selectedPhotos + localPath
             }
         }
     }
@@ -2065,10 +2059,8 @@ private fun GrowthEntrySheet(
     ) { uri: android.net.Uri? ->
         if (uri != null && selectedVideos.size < 3) {
             scope.launch {
-                val localPath = withContext(Dispatchers.IO) {
-                    DataManager.copyVideoToInternalStorage(uri)
-                }
-                selectedVideos = selectedVideos + (localPath ?: uri.toString())
+                val localPath = context.importPickedMedia(uri, isVideo = true) ?: return@launch
+                selectedVideos = selectedVideos + localPath
             }
         }
     }
@@ -2380,10 +2372,8 @@ private fun MilestoneEntrySheet(
     ) { uri ->
         if (uri != null && selectedPhotos.size < 4) {
             scope.launch {
-                val localPath = withContext(Dispatchers.IO) {
-                    DataManager.copyPhotoToInternalStorage(uri)
-                }
-                selectedPhotos = selectedPhotos + (localPath ?: uri.toString())
+                val localPath = context.importPickedMedia(uri) ?: return@launch
+                selectedPhotos = selectedPhotos + localPath
             }
         }
     }
@@ -2393,10 +2383,8 @@ private fun MilestoneEntrySheet(
     ) { uri: android.net.Uri? ->
         if (uri != null && selectedVideos.size < 3) {
             scope.launch {
-                val localPath = withContext(Dispatchers.IO) {
-                    DataManager.copyVideoToInternalStorage(uri)
-                }
-                selectedVideos = selectedVideos + (localPath ?: uri.toString())
+                val localPath = context.importPickedMedia(uri, isVideo = true) ?: return@launch
+                selectedVideos = selectedVideos + localPath
             }
         }
     }
