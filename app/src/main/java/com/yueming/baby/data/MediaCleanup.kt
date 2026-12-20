@@ -60,6 +60,20 @@ internal fun PhotoEntry.cleanupPolicy(
         (original.remoteUrl != null && original.remoteUrl !in remote.urls) || original.sha256 != sha256
     ) return MediaCleanup.KEEP_ALL
 
+    // Folder recovery and imported indexes may describe files the app never uploaded.
+    // Such rows can be detached, but are not proof that we own a remote DELETE target.
+    if (remote != null) {
+        val folder = when (original.mediaType) {
+            "photo" -> "photos"
+            "video" -> "videos"
+            else -> return MediaCleanup.KEEP_FILES
+        }
+        val name = remote.path.substringAfterLast('/')
+        if (sha256.isNullOrBlank() || !remote.path.endsWith("/$folder/$name") ||
+            name.substringBeforeLast('.', "") != id || name.substringAfterLast('.').isBlank()
+        ) return MediaCleanup.KEEP_FILES
+    }
+
     val refs = original.mediaReferences(remote)
     fun uses(path: String?): Boolean = !path.isNullOrBlank() &&
         (path in refs || (path.startsWith("file:/") && runCatching { java.net.URI(path).path }.getOrNull() in refs) ||

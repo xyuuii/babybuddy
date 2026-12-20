@@ -145,15 +145,46 @@ class TimelineMediaTest {
         val remote = "https://example.invalid/a/image.jpg"
         val current = record.copy(photos = listOf(remote, second))
         val live = wall.map { if (it.id == edited.id) edited.copy(url = remote, remoteUrl = remote) else it }
-        val text = record.copy(title = "改标题").resolveEditedAttachments(record, current, wall, live)
+        val text = record.copy(title = "改标题").resolveEditedAttachments(record, current, wall, live) ?: error("Expected a valid upload")
         assertEquals(current.photos, text.photos)
         assertEquals(TimelineMediaChanges(), text.mediaChanges(current, live))
 
-        val mixed = record.copy(photos = listOf(third, first)).resolveEditedAttachments(record, current, wall, live)
+        val mixed = record.copy(photos = listOf(third, first)).resolveEditedAttachments(record, current, wall, live) ?: error("Expected a valid upload")
         assertEquals(listOf(third, remote), mixed.photos)
         val changes = mixed.mediaChanges(current, live)
         assertEquals(second, changes.removed.single().url)
         assertEquals(third, changes.added.single().url)
         assertSame(live[1], changes.applyTo(live).last())
+    }
+
+    @Test fun mixedEditCannotDetachUnseenAdditionsOrRestoreRemovedAttachments() {
+        val draft = record.copy(photos = listOf(first, third))
+        for (now in listOf(
+            listOf(first), listOf(first, second, "/new"), listOf(first, "/new"), listOf(second, first)
+        )) {
+            val synced = record.copy(photos = now)
+            val latest = synced.mediaChanges(null, emptyList()).added
+            assertNull(draft.resolveEditedAttachments(record, synced, wall, latest))
+            assertEquals(now, record.copy(title = "改标题").resolveEditedAttachments(record, synced, wall, latest)?.photos)
+        }
+    }
+
+    @Test fun ambiguousOrUnrelatedReceiptsCannotAuthorizeAttachmentEdits() {
+        val url = "https://example.invalid/a"
+        val current = record.copy(photos = listOf(url, second))
+        val draft = record.copy(photos = listOf(first, third))
+        val receipt = edited.copy(url = url, remoteUrl = url)
+        for (latest in listOf(listOf(receipt, receipt), listOf(receipt.copy(babyId = "other")),
+            listOf(receipt.copy(timelineRecordId = null)), listOf(receipt.copy(remoteUrl = null)))) {
+            assertNull(draft.resolveEditedAttachments(record, current, wall, latest))
+        }
+    }
+
+    @Test fun matchingUrlAndIdAloneCannotOverwriteKnownReplacement() {
+        for (replacement in listOf(edited.copy(sha256 = "new"), edited.copy(createdAt = 20),
+            edited.copy(mediaType = "video"))) {
+            assertNull(listOf(replacement).currentMedia(edited))
+        }
+        assertSame(edited, listOf(edited).currentMedia(edited.copy(caption = "older")))
     }
 }

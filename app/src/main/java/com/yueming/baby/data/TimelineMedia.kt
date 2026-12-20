@@ -9,7 +9,7 @@ internal fun List<TimelineRecord>.timelineEditTarget(
     openedBabyId: String,
     activeBabyId: String
 ): TimelineRecord? {
-    if (openedBabyId.isBlank() || openedBabyId != activeBabyId || opened.id != edited.id) return null
+    if (opened.id.isNullOrBlank() || openedBabyId.isBlank() || openedBabyId != activeBabyId || opened.id != edited.id) return null
     val current = singleOrNull { it.id == opened.id } ?: return null
     if (current.babyId != opened.babyId || !belongsToBaby(current.babyId, activeBabyId)) return null
     if (!edited.babyId.isNullOrBlank() && edited.babyId != current.babyId) return null
@@ -25,24 +25,36 @@ internal fun TimelineRecord.resolveEditedAttachments(
     current: TimelineRecord,
     openedPhotos: List<PhotoEntry>,
     currentPhotos: List<PhotoEntry>
-): TimelineRecord {
-    fun resolve(edited: List<String>, before: List<String>, now: List<String>): List<String> {
+): TimelineRecord? {
+    fun resolve(edited: List<String>, before: List<String>, now: List<String>): List<String>? {
         if (edited == before) return now
         if (before == now) return edited
-        return edited.map { url ->
-            if (url !in before || url in now) return@map url
-            val original = openedPhotos.firstOrNull {
-                it.timelineRecordId == id && it.babyId == babyId && it.url == url
-            } ?: return@map url
-            currentPhotos.firstOrNull {
-                it.id == original.id && it.babyId == babyId && it.timelineRecordId == id && it.url in now
-            }?.url ?: url
+
+        // Two writers changed the same list. Only a proven in-place upload is safe to rebase.
+        // Otherwise mediaChanges would detach attachments the editor never saw.
+        if (before.size != now.size) return null
+        val uploads = mutableMapOf<String, String>()
+        for (index in before.indices) {
+            val old = before[index]
+            val url = now[index]
+            if (old == url) continue
+            if (!old.startsWith("/") || old in uploads) return null
+            val original = openedPhotos.singleOrNull {
+                it.timelineRecordId == id && it.babyId == babyId && it.url == old
+            } ?: return null
+            val uploaded = currentPhotos.singleOrNull { it.id == original.id } ?: return null
+            if (uploaded.babyId != babyId || uploaded.timelineRecordId != id ||
+                uploaded.url != url || uploaded.remoteUrl != url ||
+                !(url.startsWith("https://") || url.startsWith("http://"))
+            ) return null
+            uploads[old] = url
         }
+        return edited.map { uploads[it] ?: it }
     }
 
     return copy(
-        photos = resolve(photos, opened.photos, current.photos),
-        videos = resolve(videos, opened.videos, current.videos)
+        photos = resolve(photos, opened.photos, current.photos) ?: return null,
+        videos = resolve(videos, opened.videos, current.videos) ?: return null
     )
 }
 
@@ -95,7 +107,10 @@ private fun PhotoEntry.references(urls: Set<String>) =
 /** Reject removed, replaced or already completed uploads, even if a stale worker still owns a copy. */
 internal fun List<PhotoEntry>.currentMedia(source: PhotoEntry): PhotoEntry? =
     singleOrNull { it.id == source.id }?.takeIf {
-        it.babyId == source.babyId && it.timelineRecordId == source.timelineRecordId && it.url == source.url
+        it.babyId == source.babyId && it.timelineRecordId == source.timelineRecordId && it.url == source.url &&
+            (source.createdAt <= 0 || it.createdAt <= 0 || source.createdAt == it.createdAt) &&
+            (source.sha256 == null || it.sha256 == null || source.sha256 == it.sha256) &&
+            (source.mediaType == null || it.mediaType == null || source.mediaType == it.mediaType)
     }
 
 internal fun List<PhotoEntry>.uploadedMedia(

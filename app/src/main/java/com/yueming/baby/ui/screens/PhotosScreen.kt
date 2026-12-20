@@ -133,6 +133,7 @@ import com.yueming.baby.data.DataManager
 import com.yueming.baby.data.PhotoEntry
 import com.yueming.baby.data.PhotoRemoval
 import com.yueming.baby.data.belongsToBaby
+import com.yueming.baby.data.pickerOwner
 import com.yueming.baby.ui.components.AuthenticatedAsyncImage
 import com.yueming.baby.ui.components.ThumbnailManager
 import com.yueming.baby.ui.components.VideoPlayer
@@ -148,7 +149,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-private sealed interface GalleryGridItem {
+internal sealed interface GalleryGridItem {
     val key: String
 
     data class Header(
@@ -161,10 +162,9 @@ private sealed interface GalleryGridItem {
 
     data class Media(
         val photo: PhotoEntry,
-        val sortedIndex: Int
-    ) : GalleryGridItem {
-        override val key: String = photo.id
-    }
+        val sortedIndex: Int,
+        override val key: String
+    ) : GalleryGridItem
 }
 
 private fun PhotoEntry.isVideoMedia(): Boolean {
@@ -227,28 +227,15 @@ private fun Window.applyMediaViewerSystemBars(view: android.view.View, barColor:
     WindowCompat.getInsetsController(this, view).isAppearanceLightNavigationBars = useDarkIcons
 }
 
-private fun buildGalleryGridItems(sortedPhotos: List<PhotoEntry>): List<GalleryGridItem> {
-    if (sortedPhotos.isEmpty()) return emptyList()
-    val grouped = sortedPhotos.groupBy { it.date.ifBlank { "unknown" } }
-    val orderedDates = sortedPhotos.map { it.date.ifBlank { "unknown" } }.distinct()
-    val indexById = sortedPhotos.mapIndexed { index, photo -> photo.id to index }.toMap()
+internal fun buildGalleryGridItems(sortedPhotos: List<PhotoEntry>): List<GalleryGridItem> {
+    val counts = sortedPhotos.groupingBy { it.id }.eachCount()
+    val grouped = sortedPhotos.withIndex().groupBy { it.value.date.ifBlank { "" } }
     return buildList {
-        orderedDates.forEach { rawDate ->
-            val itemsForDate = grouped[rawDate].orEmpty()
-            add(
-                GalleryGridItem.Header(
-                    rawDate = rawDate,
-                    label = formatGalleryDateLabel(rawDate),
-                    count = itemsForDate.size
-                )
-            )
-            itemsForDate.forEach { photo ->
-                add(
-                    GalleryGridItem.Media(
-                        photo = photo,
-                        sortedIndex = indexById[photo.id] ?: 0
-                    )
-                )
+        grouped.forEach { (rawDate, items) ->
+            add(GalleryGridItem.Header(rawDate, formatGalleryDateLabel(rawDate), items.size))
+            for ((index, photo) in items) {
+                val key = if (counts[photo.id] == 1) "media-${photo.id}" else "duplicate-$index"
+                add(GalleryGridItem.Media(photo, index, key))
             }
         }
     }
@@ -594,6 +581,7 @@ fun PhotosScreen() {
     }
 
     LaunchedEffect(scopedPhotos) {
+        if (scopedPhotos.isEmpty() && !isLoading) viewerVisible = false
         if (selected.isNotEmpty()) {
             val current = scopedPhotos.associateBy { it.id }
             selected = selected.filter { (id, photo) -> current[id] == photo }
@@ -637,11 +625,15 @@ fun PhotosScreen() {
         }
     }
 
+    var pickerOwnerId by rememberSaveable { mutableStateOf<String?>(null) }
     val mediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris: List<Uri> ->
-        if (babyInfo.id.isEmpty()) {
-            Toast.makeText(context, "请先添加宝宝信息", Toast.LENGTH_SHORT).show()
+        val owner = pickerOwnerId
+        pickerOwnerId = null
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        if (DataManager.babies.value.pickerOwner(owner, DataManager.activeBabyId) == null) {
+            Toast.makeText(context, "宝宝档案已变化，未导入", Toast.LENGTH_SHORT).show()
             return@rememberLauncherForActivityResult
         }
         uris.forEach { uri ->
@@ -665,12 +657,19 @@ fun PhotosScreen() {
                     Toast.makeText(context, "导入失败，请重试", Toast.LENGTH_SHORT).show()
                     return@launch
                 }
+                val current = DataManager.babies.value.pickerOwner(owner, DataManager.activeBabyId)
+                if (current == null) {
+                    DataManager.discardPickedMedia(copied.first, isVideo, copied.second)
+                    Toast.makeText(context, "宝宝档案已变化，未导入", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
                 if (DataManager.hasMediaUploadTarget()) {
                     uploadingIds = uploadingIds + id
                 }
                 DataManager.addPhoto(
                     PhotoEntry(
                         id = id,
+                        babyId = current.id,
                         url = copied.first,
                         caption = if (isVideo) "视频" else "照片",
                         date = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
@@ -704,6 +703,7 @@ fun PhotosScreen() {
                         if (babyInfo.id.isEmpty()) {
                             Toast.makeText(context, "请先添加宝宝信息", Toast.LENGTH_SHORT).show()
                         } else {
+                            pickerOwnerId = babyInfo.id
                             mediaPicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                             )

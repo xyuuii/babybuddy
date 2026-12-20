@@ -21,3 +21,6 @@ internal fun saveIfPhotoDateValid(original: String, edited: String, save: (Strin
     // DataManager leaves the stored date intact when it receives null.
     save(if (edited == original) null else edited.ifBlank { "" })
 }
+
+internal fun timelineMonthLabel(raw: String): String =
+    parsePhotoDate(raw)?.let { "${it.year}年 ${it.monthValue}月" } ?: "未标记日期"

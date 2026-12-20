@@ -210,13 +210,16 @@ object WebDavManager {
         return decoded.replace(Regex("/{2,}"), "/").trimStart('/')
     }
 
-    suspend fun fileExists(config: WebDavConfig, remotePath: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun fileExists(config: WebDavConfig, remotePath: String): Boolean =
+        fileStatus(config, remotePath)?.let { it in 200..299 } == true
+
+    internal suspend fun fileStatus(config: WebDavConfig, remotePath: String): Int? = withContext(Dispatchers.IO) {
         try {
             val fullUrl = buildAbsoluteUrl(config, remotePath)
             val request = buildRequest(config, fullUrl, "HEAD").build()
-            client.newCall(request).execute().use { it.isSuccessful }
+            client.newCall(request).execute().use { it.code }
         } catch (_: Exception) {
-            false
+            null
         }
     }
 
