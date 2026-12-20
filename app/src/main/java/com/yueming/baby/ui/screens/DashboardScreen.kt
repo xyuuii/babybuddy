@@ -39,6 +39,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -90,13 +91,11 @@ import com.yueming.baby.ui.motion.miuixCardPressable
 import com.yueming.baby.ui.motion.miuixFadeSlideIn
 import com.yueming.baby.ui.motion.miuixPressable
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.util.UUID
 
@@ -268,9 +267,9 @@ fun DashboardScreen(
     }
 
     var showAddBaby by remember { mutableStateOf(false) }
-    var showGrowthEntry by remember { mutableStateOf(false) }
+    var showGrowthEntry by remember(babyInfo.id) { mutableStateOf(false) }
     var showMilestoneDetail by remember { mutableStateOf(false) }
-    var milestoneEntryData by remember { mutableStateOf<Milestone?>(null) }
+    var milestoneEntryData by remember(babyInfo.id) { mutableStateOf<Milestone?>(null) }
     var dashboardPreviewPhoto by remember { mutableStateOf<PhotoEntry?>(null) }
     var dashboardPreviewVideoPath by remember { mutableStateOf<String?>(null) }
     var showFeedingScreen by remember { mutableStateOf(false) }
@@ -313,15 +312,26 @@ fun DashboardScreen(
         }
     }
 
+    var avatarOwner by rememberSaveable { mutableStateOf<String?>(null) }
     val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
+        val owner = avatarOwner
+        avatarOwner = null
         if (uri != null) {
+            if (DataManager.babies.value.pickerOwner(owner, DataManager.activeBabyId) == null) {
+                Toast.makeText(context, "宝宝档案已变化，未更换头像", Toast.LENGTH_SHORT).show()
+                return@rememberLauncherForActivityResult
+            }
             scope.launch {
-                val localPath = withContext(Dispatchers.IO) {
-                    DataManager.copyPhotoToInternalStorage(uri)
+                val localPath = context.importPickedMedia(uri) ?: return@launch
+                val current = DataManager.babies.value.pickerOwner(owner, DataManager.activeBabyId)
+                if (current == null) {
+                    DataManager.discardPickedMedia(localPath, isVideo = false)
+                    Toast.makeText(context, "宝宝档案已变化，未更换头像", Toast.LENGTH_SHORT).show()
+                    return@launch
                 }
-                DataManager.updateBabyInfo(babyInfo.copy(avatar = localPath ?: uri.toString()))
+                DataManager.updateBabyInfo(current.copy(avatar = localPath))
             }
         }
     }
@@ -400,7 +410,10 @@ fun DashboardScreen(
                     openReminderCount = activeReminderCount,
                     timelineCount = animatedTimeline,
                     loadAvatarImage = loadAvatarImage,
-                    onAvatarClick = { avatarPicker.launch("image/*") },
+                    onAvatarClick = {
+                        avatarOwner = babyInfo.id
+                        avatarPicker.launch("image/*")
+                    },
                     onSelectBaby = { DataManager.switchBaby(it.id) },
                     onAddBaby = { showAddBaby = true },
                     modifier = Modifier
@@ -557,7 +570,7 @@ fun DashboardScreen(
                     Toast.makeText(context, "请先在首页添加宝宝信息", Toast.LENGTH_SHORT).show()
                     return@GrowthEntrySheet
                 }
-                DataManager.addRecord(record)
+                DataManager.addRecord(record.copy(babyId = babyInfo.id))
                 showGrowthEntry = false
             }
         )
@@ -585,7 +598,7 @@ fun DashboardScreen(
                     Toast.makeText(context, "请先在首页添加宝宝信息", Toast.LENGTH_SHORT).show()
                     return@MilestoneEntrySheet
                 }
-                DataManager.addRecord(record)
+                DataManager.addRecord(record.copy(babyId = babyInfo.id))
                 milestoneEntryData = null
             }
         )
@@ -1173,7 +1186,7 @@ private fun RecentMediaCarousel(
     ) {
         items(
             items = media,
-            key = { it.id },
+            key = if (media.distinctBy { it.id }.size == media.size) ({ item: PhotoEntry -> item.id }) else null,
             contentType = { if (it.isVideoMedia()) "video" else "photo" }
         ) { item ->
             RecentMediaCard(
@@ -2052,10 +2065,8 @@ private fun GrowthEntrySheet(
     ) { uri ->
         if (uri != null && selectedPhotos.size < 4) {
             scope.launch {
-                val localPath = withContext(Dispatchers.IO) {
-                    DataManager.copyPhotoToInternalStorage(uri)
-                }
-                selectedPhotos = selectedPhotos + (localPath ?: uri.toString())
+                val localPath = context.importPickedMedia(uri) ?: return@launch
+                selectedPhotos = selectedPhotos + localPath
             }
         }
     }
@@ -2065,10 +2076,8 @@ private fun GrowthEntrySheet(
     ) { uri: android.net.Uri? ->
         if (uri != null && selectedVideos.size < 3) {
             scope.launch {
-                val localPath = withContext(Dispatchers.IO) {
-                    DataManager.copyVideoToInternalStorage(uri)
-                }
-                selectedVideos = selectedVideos + (localPath ?: uri.toString())
+                val localPath = context.importPickedMedia(uri, isVideo = true) ?: return@launch
+                selectedVideos = selectedVideos + localPath
             }
         }
     }
@@ -2380,10 +2389,8 @@ private fun MilestoneEntrySheet(
     ) { uri ->
         if (uri != null && selectedPhotos.size < 4) {
             scope.launch {
-                val localPath = withContext(Dispatchers.IO) {
-                    DataManager.copyPhotoToInternalStorage(uri)
-                }
-                selectedPhotos = selectedPhotos + (localPath ?: uri.toString())
+                val localPath = context.importPickedMedia(uri) ?: return@launch
+                selectedPhotos = selectedPhotos + localPath
             }
         }
     }
@@ -2393,10 +2400,8 @@ private fun MilestoneEntrySheet(
     ) { uri: android.net.Uri? ->
         if (uri != null && selectedVideos.size < 3) {
             scope.launch {
-                val localPath = withContext(Dispatchers.IO) {
-                    DataManager.copyVideoToInternalStorage(uri)
-                }
-                selectedVideos = selectedVideos + (localPath ?: uri.toString())
+                val localPath = context.importPickedMedia(uri, isVideo = true) ?: return@launch
+                selectedVideos = selectedVideos + localPath
             }
         }
     }

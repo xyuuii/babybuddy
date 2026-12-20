@@ -71,9 +71,7 @@ import com.yueming.baby.ui.components.VideoThumbnail
 import com.yueming.baby.ui.components.babyPageBackground
 import com.yueming.baby.ui.motion.BabyMotion
 import com.yueming.baby.ui.motion.motionCardPress
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -249,9 +247,9 @@ fun TimelineScreen() {
     val allCategories = DataManager.allCategories
     var activeCategory by remember { mutableStateOf("all") }
     var searchQuery by remember { mutableStateOf("") }
-    var showAddDialog by remember { mutableStateOf(false) }
-    var editingRecord by remember { mutableStateOf<TimelineRecord?>(null) }
-    var deleteConfirmRecord by remember { mutableStateOf<TimelineRecord?>(null) }
+    var showAddDialog by remember(babyInfo.id) { mutableStateOf(false) }
+    var editingRecord by remember(babyInfo.id) { mutableStateOf<TimelineRecord?>(null) }
+    var removal by remember(babyInfo.id) { mutableStateOf<TimelineRemoval?>(null) }
     var playVideoPath by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val bottomBarClearance = LocalBabyBottomBarClearance.current
@@ -289,20 +287,8 @@ fun TimelineScreen() {
 
     val sorted = remember(filtered) { filtered.sortedByDescending { it.date } }
 
-    val grouped = remember(sorted) {
-        val groups = mutableListOf<Pair<String, List<TimelineRecord>>>()
-        var currentLabel = ""
-        for (r in sorted) {
-            val date = LocalDate.parse(r.date)
-            val label = "${date.year}年${date.monthValue}月"
-            if (label != currentLabel) {
-                groups.add(label to mutableListOf())
-                currentLabel = label
-            }
-            groups[groups.lastIndex] = groups.last().let { it.first to (it.second + r) }
-        }
-        groups
-    }
+    val grouped = remember(sorted) { sorted.groupBy { timelineMonthLabel(it.date) } }
+    val idCounts = remember(sorted) { sorted.groupingBy { it.id }.eachCount() }
 
     Box(modifier = Modifier.fillMaxSize().babyPageBackground()) {
         Column(
@@ -467,18 +453,16 @@ fun TimelineScreen() {
                     grouped.forEach { (label, records) ->
                         // ── Month group header (prominent badge style) ──
                         item(key = "header-$label") {
-                            val displayLabel = records.firstOrNull()?.let { record ->
-                                val date = LocalDate.parse(record.date)
-                                "${date.year}年 ${date.monthValue}月"
-                            } ?: label
                             TimelineMonthHeader(
-                                label = displayLabel,
+                                label = label,
                                 count = records.size
                             )
                         }
 
                         // ── Records with timeline connector ────────
-                        itemsIndexed(records, key = { _, it -> it.id }) { index, record ->
+                        itemsIndexed(records, key = { index, item ->
+                            if (idCounts[item.id] == 1) "record-${item.id}" else "duplicate-$label-$index"
+                        }) { index, record ->
                             val catColor = Color(
                                 getCategoryConfig(
                                     record.category.takeWhile { it != '|' }.ifEmpty { record.category }
@@ -679,7 +663,12 @@ fun TimelineScreen() {
                                                                 },
                                                                 onClick = {
                                                                     menuExpanded = false
-                                                                    deleteConfirmRecord = record
+                                                                    removal = TimelineRemoval.capture(
+                                                                        babyInfo.id, record, timeline, DataManager.photos.value
+                                                                    )
+                                                                    if (removal == null) {
+                                                                        Toast.makeText(context, "无法确认记录或关联媒体，未删除", Toast.LENGTH_SHORT).show()
+                                                                    }
                                                                 },
                                                                 leadingIcon = {
                                                                     Icon(
@@ -959,17 +948,32 @@ fun TimelineScreen() {
 
         // Add/Edit Dialog
         if (showAddDialog) {
+            // Remember attachment identities while the editor is open, including across uploads.
+            val editorBabyId = babyInfo.id
+            val opened = editingRecord
+            val openedPhotos = remember(opened) {
+                opened?.let { record ->
+                    DataManager.photos.value.filter { it.timelineRecordId == record.id && it.babyId == record.babyId }
+                }.orEmpty()
+            }
             AddRecordDialog(
-                initialData = editingRecord,
+                initialData = opened,
                 onDismiss = {
                     showAddDialog = false
                     editingRecord = null
                 },
-                onSave = { record ->
-                    if (editingRecord != null) {
-                        DataManager.updateRecord(record)
-                    } else {
-                        DataManager.addRecord(record)
+                onSave = save@{ record ->
+                    val saved = when {
+                        editorBabyId.isBlank() || editorBabyId != DataManager.activeBabyId -> false
+                        opened != null -> DataManager.updateRecord(record, opened, openedPhotos, editorBabyId)
+                        else -> {
+                            DataManager.addRecord(record.copy(babyId = editorBabyId))
+                            true
+                        }
+                    }
+                    if (!saved) {
+                        Toast.makeText(context, "宝宝档案或记录已变化，未保存，请重新打开记录", Toast.LENGTH_LONG).show()
+                        return@save
                     }
                     showAddDialog = false
                     editingRecord = null
@@ -978,21 +982,26 @@ fun TimelineScreen() {
         }
 
         // Delete confirm
-        deleteConfirmRecord?.let { record ->
+        removal?.let { request ->
             BabyGlassAlertDialog(
-                onDismissRequest = { deleteConfirmRecord = null },
+                onDismissRequest = { removal = null },
                 title = { Text("删除记录") },
-                text = { Text("确定要删除这条记录吗？删除后不可恢复。") },
+                text = {
+                    val media = if (request.mediaCount > 0) "，并从相册移除 ${request.mediaCount} 项关联媒体" else ""
+                    Text("删除「${request.record.title}」$media？删除后不可恢复。")
+                },
                 confirmButton = {
                     BabyDangerButton(
                         text = "删除",
                         onClick = {
-                            DataManager.deleteRecord(record.id)
-                            deleteConfirmRecord = null
+                            removal = null
+                            if (!DataManager.deleteRecord(request)) {
+                                Toast.makeText(context, "记录或相册已更新，未删除任何内容", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     )
                 },
-                dismissButton = { BabySecondaryButton(text = "取消", onClick = { deleteConfirmRecord = null }) }
+                dismissButton = { BabySecondaryButton(text = "取消", onClick = { removal = null }) }
             )
         }
 
@@ -1069,10 +1078,8 @@ private fun AddRecordDialog(
     ) { uri ->
         if (uri != null && selectedPhotos.size < 4) {
             scope.launch {
-                val localPath = withContext(Dispatchers.IO) {
-                    DataManager.copyPhotoToInternalStorage(uri)
-                }
-                selectedPhotos = selectedPhotos + (localPath ?: uri.toString())
+                val localPath = context.importPickedMedia(uri) ?: return@launch
+                selectedPhotos = selectedPhotos + localPath
             }
         }
     }
@@ -1082,10 +1089,8 @@ private fun AddRecordDialog(
     ) { uri: android.net.Uri? ->
         if (uri != null && selectedVideos.size < 3) {
             scope.launch {
-                val localPath = withContext(Dispatchers.IO) {
-                    DataManager.copyVideoToInternalStorage(uri)
-                }
-                selectedVideos = selectedVideos + (localPath ?: uri.toString())
+                val localPath = context.importPickedMedia(uri, isVideo = true) ?: return@launch
+                selectedVideos = selectedVideos + localPath
             }
         }
     }
@@ -1616,7 +1621,7 @@ private fun AddRecordDialog(
     // ── Date picker ────────────────────────────────────────────────
     if (showDatePicker) {
         YueMingTimelineDatePicker(
-            initialDate = LocalDate.parse(date),
+            initialDate = parsePhotoDate(date) ?: LocalDate.now(),
             onDateSelected = { selectedDate ->
                 date = "%04d-%02d-%02d".format(
                     selectedDate.year,

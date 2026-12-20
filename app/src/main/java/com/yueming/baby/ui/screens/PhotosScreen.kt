@@ -131,7 +131,9 @@ import com.yueming.baby.ui.components.LocalBabyBottomBarClearance
 import com.yueming.baby.ui.components.LocalBabyStatusBarClearance
 import com.yueming.baby.data.DataManager
 import com.yueming.baby.data.PhotoEntry
+import com.yueming.baby.data.PhotoRemoval
 import com.yueming.baby.data.belongsToBaby
+import com.yueming.baby.data.pickerOwner
 import com.yueming.baby.ui.components.AuthenticatedAsyncImage
 import com.yueming.baby.ui.components.ThumbnailManager
 import com.yueming.baby.ui.components.VideoPlayer
@@ -145,10 +147,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
-import java.time.format.DateTimeParseException
 import java.util.UUID
 
-private sealed interface GalleryGridItem {
+internal sealed interface GalleryGridItem {
     val key: String
 
     data class Header(
@@ -161,10 +162,9 @@ private sealed interface GalleryGridItem {
 
     data class Media(
         val photo: PhotoEntry,
-        val sortedIndex: Int
-    ) : GalleryGridItem {
-        override val key: String = photo.id
-    }
+        val sortedIndex: Int,
+        override val key: String
+    ) : GalleryGridItem
 }
 
 private fun PhotoEntry.isVideoMedia(): Boolean {
@@ -194,10 +194,6 @@ private fun Uri.isVideoMediaUri(context: Context): Boolean {
     return listOf(".mp4", ".webm", ".mov", ".m4v", ".3gp", ".mkv", ".avi").any {
         cleanUri.endsWith(it)
     }
-}
-
-private fun parsePhotoDate(raw: String): LocalDate? {
-    return runCatching { LocalDate.parse(raw, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
 }
 
 private fun formatGalleryDateLabel(raw: String): String {
@@ -231,28 +227,15 @@ private fun Window.applyMediaViewerSystemBars(view: android.view.View, barColor:
     WindowCompat.getInsetsController(this, view).isAppearanceLightNavigationBars = useDarkIcons
 }
 
-private fun buildGalleryGridItems(sortedPhotos: List<PhotoEntry>): List<GalleryGridItem> {
-    if (sortedPhotos.isEmpty()) return emptyList()
-    val grouped = sortedPhotos.groupBy { it.date.ifBlank { "unknown" } }
-    val orderedDates = sortedPhotos.map { it.date.ifBlank { "unknown" } }.distinct()
-    val indexById = sortedPhotos.mapIndexed { index, photo -> photo.id to index }.toMap()
+internal fun buildGalleryGridItems(sortedPhotos: List<PhotoEntry>): List<GalleryGridItem> {
+    val counts = sortedPhotos.groupingBy { it.id }.eachCount()
+    val grouped = sortedPhotos.withIndex().groupBy { it.value.date.ifBlank { "" } }
     return buildList {
-        orderedDates.forEach { rawDate ->
-            val itemsForDate = grouped[rawDate].orEmpty()
-            add(
-                GalleryGridItem.Header(
-                    rawDate = rawDate,
-                    label = formatGalleryDateLabel(rawDate),
-                    count = itemsForDate.size
-                )
-            )
-            itemsForDate.forEach { photo ->
-                add(
-                    GalleryGridItem.Media(
-                        photo = photo,
-                        sortedIndex = indexById[photo.id] ?: 0
-                    )
-                )
+        grouped.forEach { (rawDate, items) ->
+            add(GalleryGridItem.Header(rawDate, formatGalleryDateLabel(rawDate), items.size))
+            for ((index, photo) in items) {
+                val key = if (counts[photo.id] == 1) "media-${photo.id}" else "duplicate-$index"
+                add(GalleryGridItem.Media(photo, index, key))
             }
         }
     }
@@ -562,22 +545,47 @@ fun PhotosScreen() {
     val bottomBarClearance = LocalBabyBottomBarClearance.current
     val statusBarClearance = LocalBabyStatusBarClearance.current
 
-    var selectedIndex by rememberSaveable { mutableStateOf(0) }
-    var viewerVisible by rememberSaveable { mutableStateOf(false) }
-    var selectionMode by rememberSaveable { mutableStateOf(false) }
-    var selectedIds by rememberSaveable { mutableStateOf(setOf<String>()) }
+    var selectedIndex by rememberSaveable(babyInfo.id) { mutableStateOf(0) }
+    var viewerVisible by rememberSaveable(babyInfo.id) { mutableStateOf(false) }
+    var selected by remember(babyInfo.id) { mutableStateOf(emptyMap<String, PhotoEntry>()) }
+    val selectionMode = selected.isNotEmpty()
     var uploadingIds by rememberSaveable { mutableStateOf(setOf<String>()) }
     var uploadErrors by remember { mutableStateOf(mapOf<String, String>()) }
-    var editDialog by remember { mutableStateOf(false) }
+    var editingPhoto by remember(babyInfo.id) { mutableStateOf<PhotoEntry?>(null) }
     var editCaption by remember { mutableStateOf("") }
     var editDate by remember { mutableStateOf("") }
-    var editPhotoId by remember { mutableStateOf("") }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
-    var viewerDeletePhotoId by remember { mutableStateOf<String?>(null) }
+    var removal by remember(babyInfo.id) { mutableStateOf<PhotoRemoval?>(null) }
     var gridThumbSize by rememberSaveable { mutableFloatStateOf(128f) }
 
     val scopedPhotos = remember(photos, babyInfo.id) {
         photos.filter { belongsToBaby(it.babyId, babyInfo.id) }
+    }
+    fun resetSelection() {
+        selected = emptyMap()
+        viewerVisible = false
+    }
+
+    fun requestRemoval(entries: List<PhotoEntry>) {
+        val request = PhotoRemoval.capture(babyInfo.id, entries, entries.map { it.id }.toSet())
+        if (request?.remaining(babyInfo.id, photos) == null) {
+            resetSelection()
+            val message = if (babyInfo.id.isBlank() || entries.any { it.babyId != babyInfo.id }) {
+                "无法确认媒体归属，未删除任何内容"
+            } else {
+                "相册已更新，请重新选择"
+            }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            return
+        }
+        removal = request
+    }
+
+    LaunchedEffect(scopedPhotos) {
+        if (scopedPhotos.isEmpty() && !isLoading) viewerVisible = false
+        if (selected.isNotEmpty()) {
+            val current = scopedPhotos.associateBy { it.id }
+            selected = selected.filter { (id, photo) -> current[id] == photo }
+        }
     }
     val sortedPhotos = remember(scopedPhotos) {
         scopedPhotos.sortedWith(
@@ -617,17 +625,20 @@ fun PhotosScreen() {
         }
     }
 
+    var pickerOwnerId by rememberSaveable { mutableStateOf<String?>(null) }
     val mediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris: List<Uri> ->
-        if (babyInfo.id.isEmpty()) {
-            Toast.makeText(context, "请先添加宝宝信息", Toast.LENGTH_SHORT).show()
+        val owner = pickerOwnerId
+        pickerOwnerId = null
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        if (DataManager.babies.value.pickerOwner(owner, DataManager.activeBabyId) == null) {
+            Toast.makeText(context, "宝宝档案已变化，未导入", Toast.LENGTH_SHORT).show()
             return@rememberLauncherForActivityResult
         }
         uris.forEach { uri ->
             val isVideo = uri.isVideoMediaUri(context)
             val id = "photo-${UUID.randomUUID().toString().take(8)}"
-            uploadingIds = uploadingIds + id
             scope.launch {
                 val copied = withContext(Dispatchers.IO) {
                     val localPath = if (isVideo) {
@@ -643,13 +654,22 @@ fun PhotosScreen() {
                     }
                 }
                 if (copied == null) {
-                    uploadingIds = uploadingIds - id
                     Toast.makeText(context, "导入失败，请重试", Toast.LENGTH_SHORT).show()
                     return@launch
+                }
+                val current = DataManager.babies.value.pickerOwner(owner, DataManager.activeBabyId)
+                if (current == null) {
+                    DataManager.discardPickedMedia(copied.first, isVideo, copied.second)
+                    Toast.makeText(context, "宝宝档案已变化，未导入", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                if (DataManager.hasMediaUploadTarget()) {
+                    uploadingIds = uploadingIds + id
                 }
                 DataManager.addPhoto(
                     PhotoEntry(
                         id = id,
+                        babyId = current.id,
                         url = copied.first,
                         caption = if (isVideo) "视频" else "照片",
                         date = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
@@ -665,10 +685,11 @@ fun PhotosScreen() {
     LaunchedEffect(Unit) {
         DataManager.mediaUploadEvents.collect { event ->
             uploadingIds = uploadingIds - event.photoId
-            uploadErrors = if (event.success) {
+            val failure = event.failureMessage
+            uploadErrors = if (failure == null) {
                 uploadErrors - event.photoId
             } else {
-                uploadErrors + (event.photoId to event.message)
+                uploadErrors + (event.photoId to failure)
             }
         }
     }
@@ -682,6 +703,7 @@ fun PhotosScreen() {
                         if (babyInfo.id.isEmpty()) {
                             Toast.makeText(context, "请先添加宝宝信息", Toast.LENGTH_SHORT).show()
                         } else {
+                            pickerOwnerId = babyInfo.id
                             mediaPicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                             )
@@ -705,11 +727,10 @@ fun PhotosScreen() {
                 exit = slideOutVertically { it }
             ) {
                 GalleryBottomSelectionBar(
-                    selectedCount = selectedIds.size,
-                    onDeleteClick = { showDeleteConfirm = true },
+                    selectedCount = selected.size,
+                    onDeleteClick = { requestRemoval(selected.values.toList()) },
                     onCancelClick = {
-                        selectionMode = false
-                        selectedIds = emptySet()
+                        selected = emptyMap()
                     }
                 )
             }
@@ -863,7 +884,7 @@ fun PhotosScreen() {
                                 is GalleryGridItem.Header -> GalleryDateHeader(item)
                                 is GalleryGridItem.Media -> {
                                     val photo = item.photo
-                                    val isSelected = photo.id in selectedIds
+                                    val isSelected = selected[photo.id] == photo
                                     MediaGridCard(
                                         photo = photo,
                                         selectionMode = selectionMode,
@@ -872,13 +893,10 @@ fun PhotosScreen() {
                                         uploadError = uploadErrors[photo.id],
                                         onClick = {
                                             if (selectionMode) {
-                                                selectedIds = if (isSelected) {
-                                                    selectedIds - photo.id
+                                                selected = if (isSelected) {
+                                                    selected - photo.id
                                                 } else {
-                                                    selectedIds + photo.id
-                                                }
-                                                if (selectedIds.isEmpty()) {
-                                                    selectionMode = false
+                                                    selected + (photo.id to photo)
                                                 }
                                             } else {
                                                 selectedIndex = item.sortedIndex
@@ -887,8 +905,7 @@ fun PhotosScreen() {
                                         },
                                         onLongClick = {
                                             if (!selectionMode) {
-                                                selectionMode = true
-                                                selectedIds = setOf(photo.id)
+                                                selected = mapOf(photo.id to photo)
                                             }
                                         },
                                         onRetryUpload = {
@@ -919,7 +936,8 @@ fun PhotosScreen() {
             zoomOffset = Offset.Zero
         }
 
-        val currentPhoto = sortedPhotos[pagerState.currentPage]
+        val currentPage = pagerState.currentPage.coerceIn(0, sortedPhotos.lastIndex)
+        val currentPhoto = sortedPhotos[currentPage]
         val currentDateLabel = formatGalleryDateLabel(currentPhoto.date)
         val currentIsVideo = currentPhoto.isVideoMedia()
         val immersiveViewer = !currentIsVideo && zoomScale > 1f
@@ -973,7 +991,7 @@ fun PhotosScreen() {
                         ),
                     userScrollEnabled = zoomScale == 1f && !currentIsVideo
                 ) { page ->
-                    val photo = sortedPhotos[page]
+                    val photo = sortedPhotos.getOrNull(page) ?: return@HorizontalPager
                     val pageBackground = when {
                         immersiveViewer -> Color.Black
                         photo.isVideoMedia() -> MaterialTheme.colorScheme.background
@@ -1097,10 +1115,9 @@ fun PhotosScreen() {
                                 BabyGlassIconButton(
                                     icon = Icons.Default.Edit,
                                     onClick = {
-                                        editPhotoId = currentPhoto.id
                                         editCaption = currentPhoto.caption
                                         editDate = currentPhoto.date
-                                        editDialog = true
+                                        editingPhoto = currentPhoto
                                     },
                                     contentDescription = "编辑",
                                     accent = BabyPalette.Blue
@@ -1108,7 +1125,7 @@ fun PhotosScreen() {
                                 BabyGlassIconButton(
                                     icon = Icons.Default.Delete,
                                     onClick = {
-                                        viewerDeletePhotoId = currentPhoto.id
+                                        requestRemoval(listOf(currentPhoto))
                                     },
                                     contentDescription = "删除",
                                     accent = BabyPalette.RoseDeep
@@ -1129,7 +1146,7 @@ fun PhotosScreen() {
                         role = BabyGlassRole.Clear
                     ) {
                         Text(
-                            text = "${pagerState.currentPage + 1} / ${sortedPhotos.size}",
+                            text = "${currentPage + 1} / ${sortedPhotos.size}",
                             color = MaterialTheme.colorScheme.onSurface,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
@@ -1141,30 +1158,34 @@ fun PhotosScreen() {
     }
     }
 
-    if (viewerDeletePhotoId != null) {
+    removal?.let { request ->
         BabyGlassAlertDialog(
-            onDismissRequest = { viewerDeletePhotoId = null },
-            title = { Text("确认删除") },
-            text = { Text("确定要删除这个媒体吗？将同时删除云端副本，此操作不可撤销。") },
+            onDismissRequest = { removal = null },
+            title = { Text("删除 ${request.targets.size} 项媒体？") },
+            text = { Text("删除后无法撤销。已同步的媒体也会尝试删除云端副本。") },
             confirmButton = {
                 BabyDangerButton(
                     text = "删除",
                     onClick = {
-                        viewerDeletePhotoId?.let { DataManager.deletePhoto(it) }
-                        viewerDeletePhotoId = null
-                        viewerVisible = false
+                        removal = null
+                        if (!DataManager.deletePhotos(request)) {
+                            Toast.makeText(context, "相册已更新，未删除任何内容", Toast.LENGTH_SHORT).show()
+                        }
+                        resetSelection()
                     }
                 )
             },
             dismissButton = {
-                BabySecondaryButton(text = "取消", onClick = { viewerDeletePhotoId = null })
+                BabySecondaryButton(text = "取消", onClick = { removal = null })
             }
         )
     }
 
-    if (editDialog) {
+    editingPhoto?.let { opened ->
+        val originalDate = opened.date
+        val dateValid = canSavePhotoDate(originalDate, editDate)
         BabyGlassAlertDialog(
-            onDismissRequest = { editDialog = false },
+            onDismissRequest = { editingPhoto = null },
             title = { Text("编辑") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1177,57 +1198,38 @@ fun PhotosScreen() {
                     )
                     BabyGlassTextField(
                         value = editDate,
-                        onValueChange = { candidate ->
-                            editDate = if (candidate.isBlank()) {
-                                candidate
-                            } else {
-                                try {
-                                    LocalDate.parse(candidate, DateTimeFormatter.ISO_LOCAL_DATE)
-                                    candidate
-                                } catch (_: DateTimeParseException) {
-                                    candidate
-                                }
-                            }
-                        },
+                        onValueChange = { editDate = it },
                         label = "日期（yyyy-MM-dd）",
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
+                    if (!dateValid) {
+                        Text(
+                            text = "请输入有效日期，例如 2024-02-29，或留空",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             },
             confirmButton = {
                 BabyPrimaryButton(
                     text = "保存",
+                    enabled = dateValid,
                     onClick = {
-                        DataManager.updatePhoto(editPhotoId, editCaption, editDate)
-                        editDialog = false
+                        saveIfPhotoDateValid(originalDate, editDate) { changedDate ->
+                            val changedCaption = editCaption.takeIf { it != opened.caption }
+                            if (DataManager.updatePhoto(opened, changedCaption, changedDate)) {
+                                editingPhoto = null
+                            } else {
+                                Toast.makeText(context, "照片已变化，未保存。请重新打开后编辑", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     }
                 )
             },
             dismissButton = {
-                BabySecondaryButton(text = "取消", onClick = { editDialog = false })
-            }
-        )
-    }
-
-    if (showDeleteConfirm) {
-        BabyGlassAlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("确认删除") },
-            text = { Text("确定要删除选中的 ${selectedIds.size} 个媒体吗？此操作不可撤销。") },
-            confirmButton = {
-                BabyDangerButton(
-                    text = "删除",
-                    onClick = {
-                        DataManager.deletePhotos(selectedIds)
-                        selectedIds = emptySet()
-                        selectionMode = false
-                        showDeleteConfirm = false
-                    }
-                )
-            },
-            dismissButton = {
-                BabySecondaryButton(text = "取消", onClick = { showDeleteConfirm = false })
+                BabySecondaryButton(text = "取消", onClick = { editingPhoto = null })
             }
         )
     }

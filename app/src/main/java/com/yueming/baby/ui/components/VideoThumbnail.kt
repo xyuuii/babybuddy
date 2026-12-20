@@ -170,12 +170,7 @@ private fun loadVideoThumbnail(
             "http", "https" -> retriever.setDataSource(filePath, webDavAuthHeadersFor(filePath, cloudConfig, legacyWebDavConfig))
             else -> retriever.setDataSource(filePath)
         }
-        val bmp = retriever.getScaledFrameAtTime(
-            -1,
-            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-            320,
-            320
-        )
+        val bmp = retriever.thumbnailFrame(320)
         val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
             ?.toLongOrNull() ?: 0L
         VideoThumbnailResult(bmp, dur)

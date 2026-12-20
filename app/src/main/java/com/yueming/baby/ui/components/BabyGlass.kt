@@ -32,7 +32,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop as AlgBackdrop
-import com.kyant.backdrop.backdrops.LayerBackdrop as AlgLayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
@@ -48,7 +47,6 @@ import top.yukonga.miuix.kmp.blur.Backdrop as MiuixBackdrop
 import com.yueming.baby.ui.motion.motionCardPress
 
 val LocalBabyLiquidBackdrop = staticCompositionLocalOf<AlgBackdrop?> { null }
-val LocalBabyFloatingBackdrop = staticCompositionLocalOf<AlgLayerBackdrop?> { null }
 val LocalBabyLegacyBackdrop = staticCompositionLocalOf<MiuixBackdrop?> { null }
 val LocalBabyBackdropSuppressed = staticCompositionLocalOf { false }
 
@@ -226,16 +224,8 @@ fun BabyGlassHost(
 ) {
     val useRealBackdrop = remember { !isRealBackdropUnsafeDevice() }
     val liquidBackdrop = if (useRealBackdrop) rememberLayerBackdrop() else null
-    val canvasColor = MaterialTheme.colorScheme.background
-    val floatingBackdrop = if (useRealBackdrop) rememberLayerBackdrop {
-        drawRect(canvasColor)
-        drawContent()
-    } else {
-        null
-    }
     CompositionLocalProvider(
         LocalBabyLiquidBackdrop provides liquidBackdrop,
-        LocalBabyFloatingBackdrop provides floatingBackdrop,
         LocalBabyLegacyBackdrop provides legacyBackdrop
     ) {
         Box(modifier = modifier.fillMaxSize()) {
@@ -261,11 +251,8 @@ fun BabyGlassSurface(
 ) {
     val spec = BabyGlassSpec.forRole(role)
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val liquidBackdrop = if (role.isFloatingChrome()) {
-        LocalBabyFloatingBackdrop.current ?: LocalBabyLiquidBackdrop.current
-    } else {
-        LocalBabyLiquidBackdrop.current
-    }
+    // NavHost contains the floating controls. Sampling its own layer here would draw a cycle.
+    val liquidBackdrop = LocalBabyLiquidBackdrop.current
     val useLiquid = useBackdrop &&
         !LocalBabyBackdropSuppressed.current &&
         liquidBackdrop != null &&
@@ -394,16 +381,6 @@ fun BabyGlassSurface(
         contentAlignment = contentAlignment
     ) {
         content()
-    }
-}
-
-@Composable
-fun Modifier.babyFloatingGlassBackdropSource(): Modifier {
-    val floatingBackdrop = LocalBabyFloatingBackdrop.current
-    return if (floatingBackdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        layerBackdrop(floatingBackdrop)
-    } else {
-        this
     }
 }
 
