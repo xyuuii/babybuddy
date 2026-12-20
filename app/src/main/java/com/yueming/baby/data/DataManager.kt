@@ -428,7 +428,7 @@ object DataManager {
                 val type = object : TypeToken<List<TimelineRecord>>() {}.type
                 gson.fromJson<List<TimelineRecord>>(json, type) ?: emptyList()
             }.getOrNull()?.let { list ->
-                _timeline.value = list.map { it.withDefaultBabyId(activeBabyId) }
+                _timeline.value = list.filterNotNull().map { it.readableRecord().withDefaultBabyId(activeBabyId) }
             }
         }
         prefs.getString(KEY_LOCAL_PHOTOS, null)?.let { json ->
@@ -436,7 +436,7 @@ object DataManager {
                 val type = object : TypeToken<List<PhotoEntry>>() {}.type
                 gson.fromJson<List<PhotoEntry>>(json, type) ?: emptyList()
             }.getOrNull()?.let { list ->
-                _photos.value = list.map { it.withDefaultBabyId(activeBabyId) }
+                _photos.value = list.filterNotNull().map { it.readablePhoto().withDefaultBabyId(activeBabyId) }
             }
         }
         prefs.getString(KEY_LOCAL_FEEDING, null)?.let { json ->
@@ -814,14 +814,15 @@ object DataManager {
     }
 
     private suspend fun loadTimelineFromWebDav(config: WebDavManager.WebDavConfig) {
+        val before = _timeline.value
         val result = WebDavManager.readJson(config, "${dataRootPath(config)}/timeline.json")
         result.fold(
             onSuccess = { json ->
                 try {
                     val type = object : TypeToken<List<TimelineRecord>>() {}.type
-                    val list: List<TimelineRecord> = gson.fromJson(json, type)
-                    val normalized = list.map { it.withDefaultBabyId(activeBabyId) }
-                    _timeline.value = normalized
+                    val list: List<TimelineRecord?>? = gson.fromJson(json, type)
+                    val normalized = requireNotNull(list.remoteTimelineRows())
+                    if (config != getWebDavConfigOrNull() || !_timeline.compareAndSet(before, normalized)) return
                     android.util.Log.d("DataManager", "Loaded ${normalized.size} timeline records from WebDAV")
                 } catch (e: Exception) {
                     android.util.Log.e("DataManager", "Failed to parse timeline.json", e)
@@ -834,22 +835,24 @@ object DataManager {
     }
 
     private suspend fun loadPhotosFromWebDav(config: WebDavManager.WebDavConfig) {
+        val before = _photos.value
         val result = WebDavManager.readJson(config, "${dataRootPath(config)}/photos.json")
         result.fold(
             onSuccess = { json ->
                 try {
                     val type = object : TypeToken<List<PhotoEntry>>() {}.type
-                    val list: List<PhotoEntry> = gson.fromJson(json, type)
-                    val normalized = list.map { it.withCurrentWebDavUrl(config) }
-                    val recovered = if (normalized.isEmpty()) rebuildPhotoIndexFromRemoteMedia(config) else emptyList()
-                    val localRecovered = if (normalized.isEmpty() && recovered.isEmpty()) loadPhotoEntriesFromLocalIndex() else emptyList()
+                    val list: List<PhotoEntry?>? = gson.fromJson(json, type)
+                    val normalized = requireNotNull(list.remotePhotoRows()).map { it.withCurrentWebDavUrl(config) }
+                    val recover = normalized.isEmpty() && mayRecoverAlbum()
+                    val recovered = if (recover) rebuildPhotoIndexFromRemoteMedia(config) else emptyList()
+                    val localRecovered = if (recover && recovered.isEmpty()) loadPhotoEntriesFromLocalIndex() else emptyList()
                     val resolved = when {
                         normalized.isNotEmpty() -> normalized
                         recovered.isNotEmpty() -> recovered
                         else -> localRecovered
-                    }
-                    _photos.value = resolved
-                    upsertPhotoIndex(resolved.map { it.toPhotoEntity(uploadStatus = "SYNCED") })
+                    }.keepingLocalImports(before, ::missingLocalImport)
+                    if (config != getWebDavConfigOrNull() || !_photos.compareAndSet(before, resolved)) return
+                    indexRemotePhotos(resolved)
                     if (normalized.isEmpty() && recovered.isNotEmpty()) {
                         savePhotos()
                         refreshSyncStatus("已从 NAS 媒体目录恢复 ${recovered.size} 条媒体记录", isSyncing = false)
@@ -873,18 +876,18 @@ object DataManager {
     }
 
     private suspend fun mergeRemoteMediaIndexIntoLocal(config: WebDavManager.WebDavConfig) {
+        val before = _photos.value
         val remoteFromJson = WebDavManager.readJson(config, "${dataRootPath(config)}/photos.json")
             .getOrNull()
             ?.let { json ->
                 runCatching {
                     val type = object : TypeToken<List<PhotoEntry>>() {}.type
-                    gson.fromJson<List<PhotoEntry>>(json, type).orEmpty()
-                        .map { it.withCurrentWebDavUrl(config) }
-                }.getOrDefault(emptyList())
-            }
-            .orEmpty()
+                    gson.fromJson<List<PhotoEntry?>>(json, type).remotePhotoRows()
+                        ?.map { it.withCurrentWebDavUrl(config) }
+                }.getOrNull()
+            } ?: return
 
-        val remoteFromFolders = if (remoteFromJson.isEmpty()) {
+        val remoteFromFolders = if (remoteFromJson.isEmpty() && mayRecoverAlbum()) {
             rebuildPhotoIndexFromRemoteMedia(config)
         } else {
             emptyList()
@@ -892,15 +895,16 @@ object DataManager {
         val remotePhotos = remoteFromJson + remoteFromFolders
         if (remotePhotos.isEmpty()) return
 
-        val merged = (remotePhotos + _photos.value)
-            .distinctBy { it.stableMediaKey(config) }
+        val merged = (remotePhotos + before)
+            .distinctBy { it.babyId to it.stableMediaKey(config) }
+            .keepingLocalImports(before, ::missingLocalImport)
             .sortedWith(
                 compareByDescending<PhotoEntry> { runCatching { LocalDate.parse(it.date, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull() ?: LocalDate.MIN }
                     .thenByDescending { it.id }
             )
 
-        _photos.value = merged
-        upsertPhotoIndex(merged.map { it.toPhotoEntity(uploadStatus = "SYNCED") })
+        if (config != getWebDavConfigOrNull() || !_photos.compareAndSet(before, merged)) return
+        indexRemotePhotos(merged)
         saveLocalDataSnapshot()
         refreshSyncStatus("已只读合并 NAS 媒体索引 ${remotePhotos.size} 条，本地改动仍待处理", isSyncing = false)
     }
@@ -1043,24 +1047,31 @@ object DataManager {
                     val idx = normalizedRemotePath.indexOf(mediaPrefix, ignoreCase = true)
                     if (idx < 0) continue
                     val relativePath = normalizedRemotePath.substring(idx + mediaPrefix.length)
-                    val exists = when {
-                        allRemoteFiles.isNotEmpty() -> relativePath in allRemoteFiles
-                        isCurrentWebDavUrl(photo.url, config) -> WebDavManager.fileExists(config, remotePath)
-                        else -> true
-                    }
-                    if (!exists) orphaned.add(photo)
+                    // Partial listings, authentication errors and timeouts are not proof of deletion.
+                    if (relativePath !in allRemoteFiles && isCurrentWebDavUrl(photo.url, config) &&
+                        confirmsMissingMedia(WebDavManager.fileStatus(config, remotePath))
+                    ) orphaned.add(photo)
                 } else if (isHttpUrl(photo.url)) {
                     android.util.Log.i("DataManager", "Preserving remote media with unknown WebDAV path: ${photo.id}")
-                } else if (context != null && photo.url.isNotBlank() && !localFileExists(context, photo.url)) {
-                    orphaned.add(photo)
+                } else if (context != null && photo.url.isNotBlank()) {
+                    val missing = if (photo.isLocalImport()) missingLocalImport(photo.url) else !localFileExists(context, photo.url)
+                    if (missing) orphaned.add(photo)
                 }
             }
 
             if (orphaned.isNotEmpty()) {
                 android.util.Log.i("DataManager", "Reconciliation: removing ${orphaned.size} orphaned photo entries")
-                _photos.value = currentPhotos.filter { it !in orphaned }.toMutableList()
-                orphaned.forEach { photo ->
-                    database?.photoDao()?.deleteById(photo.id)
+                if (config != getWebDavConfigOrNull() ||
+                    !_photos.compareAndSet(currentPhotos, currentPhotos.filterNot { it in orphaned })
+                ) return
+                mediaIndexMutex.withLock {
+                    val dao = database?.photoDao() ?: return@withLock
+                    orphaned.forEach { photo ->
+                        val indexed = dao.getById(photo.id) ?: return@forEach
+                        if (indexed.babyId == photo.babyId && indexed.url == photo.url &&
+                            indexed.timelineRecordId == photo.timelineRecordId && _photos.value.none { it.id == photo.id }
+                        ) dao.delete(indexed)
+                    }
                 }
                 savePhotos()
                 refreshSyncStatus("已清理 ${orphaned.size} 条失效媒体记录", isSyncing = false)
@@ -1110,11 +1121,13 @@ object DataManager {
         )
     }
 
+    // A persisted empty wall is a valid user state even if files or stale Room rows remain.
+    private fun mayRecoverAlbum() = canRecoverMedia(localDataPrefs()?.getString(KEY_LOCAL_PHOTOS, null))
+
     private suspend fun restorePhotosFromLocalIndexIfEmpty(): List<PhotoEntry> {
-        if (_photos.value.isNotEmpty()) return emptyList()
+        if (_photos.value.isNotEmpty() || !mayRecoverAlbum()) return emptyList()
         val recovered = loadPhotoEntriesFromLocalIndex()
-        if (recovered.isEmpty()) return emptyList()
-        _photos.value = recovered.toMutableList()
+        if (recovered.isEmpty() || !mayRecoverAlbum() || !_photos.compareAndSet(emptyList(), recovered)) return emptyList()
         saveLocalDataSnapshot()
         refreshSyncStatus("已从本地媒体索引恢复 ${recovered.size} 条媒体记录", isSyncing = false)
         return recovered
@@ -1143,6 +1156,15 @@ object DataManager {
             }
         } catch (_: Exception) {
             false
+        }
+    }
+
+    private suspend fun indexRemotePhotos(entries: List<PhotoEntry>) {
+        mediaIndexMutex.withLock {
+            if (_photos.value != entries) return@withLock
+            val counts = entries.groupingBy { it.id }.eachCount()
+            upsertPhotoIndex(entries.filter { !it.isLocalImport() && counts[it.id] == 1 }
+                .map { it.toPhotoEntity(uploadStatus = "SYNCED") })
         }
     }
 
@@ -1654,9 +1676,11 @@ object DataManager {
     ): Boolean {
         val records = _timeline.value
         val current = records.timelineEditTarget(opened, record, openedBabyId, activeBabyId) ?: return false
+        val wall = _photos.value
         val updated = record.copy(babyId = current.babyId.orEmpty())
-            .resolveEditedAttachments(opened, current, openedPhotos, _photos.value)
-        val changes = updated.mediaChanges(current, _photos.value)
+            .resolveEditedAttachments(opened, current, openedPhotos, wall) ?: return false
+        val changes = updated.mediaChanges(current, wall)
+        if (_photos.value !== wall || activeBabyId != openedBabyId) return false
         if (!_timeline.compareAndSet(records, records.map { if (it === current) updated else it })) return false
         detachTimelinePhotos(changes.removed)
         saveTimeline()
@@ -1764,7 +1788,7 @@ object DataManager {
         config: WebDavManager.WebDavConfig
     ) {
         try {
-            if (_photos.value.currentMedia(photo) == null) return
+            if (config != getWebDavConfigOrNull() || _photos.value.currentMedia(photo) == null) return
             val ext = localFile.extension.ifBlank { photo.url.substringAfterLast(".", "jpg") }
             val mediaKind = photo.resolvedMediaType()
             val mediaFolder = if (mediaKind == "video") "videos" else "photos"
@@ -1795,11 +1819,14 @@ object DataManager {
                 val hash = localFile.sha256()
                 // Serialize with the UI edit/remove actions, keeping the latest caption and date.
                 val uploadedPhoto = withContext(Dispatchers.Main.immediate) {
+                    if (config != getWebDavConfigOrNull()) return@withContext null
                     val wall = _photos.value
                     val uploaded = wall.uploadedMedia(
                         photo, remoteUrl, remotePath, mediaKind, hash, System.currentTimeMillis()
                     ) ?: return@withContext null
-                    _photos.value = wall.map { if (it.id == photo.id) uploaded else it }
+                    if (!_photos.compareAndSet(wall, wall.map { if (it.id == photo.id) uploaded else it })) {
+                        return@withContext null
+                    }
                     if (replaceTimelineMediaUrl(photo, remoteUrl)) saveTimeline()
                     savePhotos()
                     uploaded
@@ -1986,7 +2013,7 @@ object DataManager {
     }
 
     private fun isCurrentWebDavUrl(url: String, config: WebDavManager.WebDavConfig): Boolean {
-        return isHttpUrl(url) && url.startsWith(config.url.trimEnd('/'), ignoreCase = true)
+        return isHttpUrl(url) && url.startsWith(config.url.trimEnd('/') + "/", ignoreCase = true)
     }
 
     private fun remotePathFromStoredReference(reference: String, config: WebDavManager.WebDavConfig): String? {
@@ -2035,6 +2062,14 @@ object DataManager {
 
     private fun webDavUrlForRemotePath(config: WebDavManager.WebDavConfig, remotePath: String): String {
         return "${config.url.trimEnd('/')}/${remotePath.trimStart('/')}"
+    }
+
+    // Only for the newly copied, unpublished files of a cancelled picker result.
+    internal fun discardPickedMedia(path: String, isVideo: Boolean, thumbnail: String? = null) {
+        appScope.launch {
+            deleteLocalFileIfOwned(path, if (isVideo) MediaFileSlot.VIDEO else MediaFileSlot.PHOTO)
+            deleteLocalFileIfOwned(thumbnail, MediaFileSlot.THUMBNAIL)
+        }
     }
 
     private fun deleteLocalFileIfOwned(path: String?, slot: MediaFileSlot?): Boolean {

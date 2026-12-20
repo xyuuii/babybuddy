@@ -287,20 +287,8 @@ fun TimelineScreen() {
 
     val sorted = remember(filtered) { filtered.sortedByDescending { it.date } }
 
-    val grouped = remember(sorted) {
-        val groups = mutableListOf<Pair<String, List<TimelineRecord>>>()
-        var currentLabel = ""
-        for (r in sorted) {
-            val date = LocalDate.parse(r.date)
-            val label = "${date.year}年${date.monthValue}月"
-            if (label != currentLabel) {
-                groups.add(label to mutableListOf())
-                currentLabel = label
-            }
-            groups[groups.lastIndex] = groups.last().let { it.first to (it.second + r) }
-        }
-        groups
-    }
+    val grouped = remember(sorted) { sorted.groupBy { timelineMonthLabel(it.date) } }
+    val idCounts = remember(sorted) { sorted.groupingBy { it.id }.eachCount() }
 
     Box(modifier = Modifier.fillMaxSize().babyPageBackground()) {
         Column(
@@ -465,18 +453,16 @@ fun TimelineScreen() {
                     grouped.forEach { (label, records) ->
                         // ── Month group header (prominent badge style) ──
                         item(key = "header-$label") {
-                            val displayLabel = records.firstOrNull()?.let { record ->
-                                val date = LocalDate.parse(record.date)
-                                "${date.year}年 ${date.monthValue}月"
-                            } ?: label
                             TimelineMonthHeader(
-                                label = displayLabel,
+                                label = label,
                                 count = records.size
                             )
                         }
 
                         // ── Records with timeline connector ────────
-                        itemsIndexed(records, key = { _, it -> it.id }) { index, record ->
+                        itemsIndexed(records, key = { index, item ->
+                            if (idCounts[item.id] == 1) "record-${item.id}" else "duplicate-$label-$index"
+                        }) { index, record ->
                             val catColor = Color(
                                 getCategoryConfig(
                                     record.category.takeWhile { it != '|' }.ifEmpty { record.category }
@@ -1635,7 +1621,7 @@ private fun AddRecordDialog(
     // ── Date picker ────────────────────────────────────────────────
     if (showDatePicker) {
         YueMingTimelineDatePicker(
-            initialDate = LocalDate.parse(date),
+            initialDate = parsePhotoDate(date) ?: LocalDate.now(),
             onDateSelected = { selectedDate ->
                 date = "%04d-%02d-%02d".format(
                     selectedDate.year,

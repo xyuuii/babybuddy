@@ -126,4 +126,15 @@ class MediaCleanupTest {
         assertEquals(MediaCleanup.KEEP_FILES, policy(remote.copy(thumbnailPath = "/thumb"), withThumbnails,
             wall = listOf(other.copy(url = "/different", thumbnailPath = "/preview")), confirmedPath = path))
     }
+
+    @Test fun matchingUnknownHashesAndRecoveredNamesDoNotProveRemoteOwnership() {
+        for (missing in listOf(null, "", " ")) {
+            assertEquals(MediaCleanup.KEEP_FILES, policy(remote.copy(sha256 = missing),
+                synced.copy(sha256 = missing), confirmedPath = path))
+        }
+        assertEquals(MediaCleanup.KEEP_FILES, policy(remote.copy(id = "remote-recovered"),
+            synced.copy(id = "remote-recovered"), confirmedPath = path))
+        assertEquals(MediaCleanup.KEEP_FILES, policy(remote.copy(mediaType = "video"),
+            synced.copy(mediaType = "video"), confirmedPath = path))
+    }
 }
